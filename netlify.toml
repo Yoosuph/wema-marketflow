@@ -2,9 +2,8 @@
 # Full live API needs a separate FastAPI host, or use preview mode.
 
 [build]
-  base = "frontend"
-  command = "pnpm install && pnpm build"
-  publish = "dist"
+  command = "cd frontend && pnpm install && pnpm build"
+  publish = "frontend/dist"
 
 [build.environment]
   NODE_VERSION = "20"

@@ -16,3 +16,6 @@ node_modules/
 dist/
 .vite/
 coverage/
+
+# Local Netlify folder
+.netlify
