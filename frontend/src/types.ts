@@ -2,6 +2,7 @@ export type IntegrationMode = "simulated" | "live";
 
 export interface DemoMetadata {
   mode: IntegrationMode;
+  productionConnection: boolean;
   generatedAt: string;
   source?: string;
 }
@@ -10,9 +11,13 @@ export interface MerchantProfile {
   id: string;
   firstName: string;
   businessName: string;
+  businessType: "PPMV" | "COMMUNITY_PHARMACY";
   marketName: string;
   stallLabel: string;
   phoneMasked: string;
+  licenceStatus: "verified" | "review" | "expired";
+  licenceReferenceMasked: string;
+  channelPartner: string;
   kycTier: 1 | 2 | 3;
   kycStatus: "verified" | "review" | "action_required";
   language: string;
@@ -145,7 +150,7 @@ export interface Pocket {
   depositAlias: string;
   autoReserve: {
     enabled: boolean;
-    percentage: 0 | 5 | 10 | 15;
+    percentage: 0 | 2 | 3 | 4 | 5;
     scope: "qualifying_business_receipts_only";
     dailyCap: number;
   };
@@ -312,7 +317,7 @@ export interface CreateOrderPayload {
 
 export interface UpdatePocketSettingsPayload {
   autoReserveEnabled: boolean;
-  reservePercentage: 0 | 5 | 10 | 15;
+  reservePercentage: 0 | 2 | 3 | 4 | 5;
   dailyCap: number;
   protectedMinimum: number;
 }
@@ -321,4 +326,3 @@ export interface ReleasePocketPayload {
   amount: number;
   reason: "emergency" | "business_expense" | "goal_changed" | "other";
 }
-

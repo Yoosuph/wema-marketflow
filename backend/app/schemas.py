@@ -1,0 +1,546 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+from pydantic.alias_generators import to_camel
+
+from app.domain import CreditStatus, OrderStatus, ReceiptSource, ReceiptStatus
+
+
+NonBlank = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=240),
+]
+IdempotencyKey = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=8, max_length=120),
+]
+
+
+class ApiModel(BaseModel):
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        from_attributes=True,
+        extra="forbid",
+    )
+
+
+class DemoMetadata(ApiModel):
+    mode: Literal["simulated"] = "simulated"
+    production_connection: Literal[False] = False
+    generated_at: datetime
+    source: str | None = None
+
+
+class ErrorDetail(ApiModel):
+    code: str
+    message: str
+
+
+class ErrorResponse(ApiModel):
+    detail: ErrorDetail
+
+
+class HealthResponse(ApiModel):
+    status: Literal["ok"]
+    environment: str
+    database: Literal["reachable"]
+    demo_mode: bool
+    timestamp: datetime
+
+
+class MerchantProfile(ApiModel):
+    id: str
+    first_name: str
+    business_name: str
+    market_name: str
+    stall_label: str
+    phone_masked: str
+    business_type: str
+    kyc_tier: Literal[1, 2, 3]
+    kyc_status: Literal["verified", "review", "action_required"]
+    language: str
+    last_login_at: datetime
+    meta: DemoMetadata
+
+
+class MoneyBreakdown(ApiModel):
+    subtotal: int
+    delivery_fee: int
+    group_savings: int
+    total: int
+
+
+class OrderLineRead(ApiModel):
+    sku_id: str
+    sku: str
+    name: str
+    pack_size: str
+    quantity: int
+    unit_price: int
+    line_total: int
+
+
+class TimelineEvent(ApiModel):
+    id: str
+    status: OrderStatus
+    label: str
+    detail: str
+    occurred_at: datetime | None
+    current: bool = False
+
+
+class OrderFunding(ApiModel):
+    pocket_amount: int
+    top_up_amount: int
+    shortfall: int
+
+
+class OrderRead(ApiModel):
+    id: str
+    reference: str
+    status: OrderStatus
+    created_at: datetime
+    expected_at: datetime | None
+    supplier_id: str
+    supplier_name: str
+    delivery_location: str
+    items: list[OrderLineRead]
+    totals: MoneyBreakdown
+    funding: OrderFunding
+    timeline: list[TimelineEvent]
+    delivery_otp_available: bool
+    meta: DemoMetadata
+
+
+class OrderListResponse(ApiModel):
+    items: list[OrderRead]
+    meta: DemoMetadata
+
+
+class CreateOrderLine(ApiModel):
+    sku_id: str
+    quantity: int = Field(ge=1, le=100)
+
+
+class CreateOrderRequest(ApiModel):
+    merchant_id: str = "mer_amara"
+    supplier_id: str
+    items: list[CreateOrderLine] = Field(min_length=1, max_length=20)
+    fulfillment_method: Literal["market_pickup", "cluster_delivery"]
+
+    @field_validator("items")
+    @classmethod
+    def unique_skus(cls, items: list[CreateOrderLine]) -> list[CreateOrderLine]:
+        ids = [item.sku_id for item in items]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each SKU may appear only once in an order.")
+        return items
+
+
+class FundOrderRequest(ApiModel):
+    funding_source: Literal["pocket", "settlement_balance"]
+    pocket_amount: int = Field(default=0, ge=0)
+    settlement_amount: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def at_least_one_amount(self) -> "FundOrderRequest":
+        if self.pocket_amount + self.settlement_amount <= 0:
+            raise ValueError("A positive funding amount is required.")
+        return self
+
+
+class DispatchOrderRequest(ApiModel):
+    expected_at: datetime | None = None
+
+
+class DeliveryConfirmationRequest(ApiModel):
+    otp: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+
+
+class DisputeRequest(ApiModel):
+    reason: NonBlank
+
+
+class ResolveDisputeRequest(ApiModel):
+    resolution: NonBlank
+
+
+class DemoOtpResponse(ApiModel):
+    order_id: str
+    delivery_otp: str
+    expires_when_order_leaves_status: Literal["DISPATCHED"] = "DISPATCHED"
+    warning: str
+    meta: DemoMetadata
+
+
+class TradeRecordRead(ApiModel):
+    id: str
+    order_id: str
+    invoice_reference: str
+    settlement_reference: str
+    delivery_reference: str
+    verified_at: datetime
+    evidence: list[Literal["invoice", "settlement", "delivery"]]
+    meta: DemoMetadata
+
+
+class StockStatus(str):
+    pass
+
+
+class CatalogueItemRead(ApiModel):
+    id: str
+    sku: str
+    name: str
+    category: str
+    pack_size: str
+    unit_price: int
+    previous_price: int | None
+    minimum_quantity: int
+    maximum_quantity: int
+    stock_status: Literal["in_stock", "low_stock", "out_of_stock"]
+    supplier_id: str
+    supplier_name: str
+    price_valid_until: date
+
+
+class SupplierSummary(ApiModel):
+    id: str
+    name: str
+    fulfillment_label: str
+    minimum_order: int
+
+
+class CatalogueResponse(ApiModel):
+    items: list[CatalogueItemRead]
+    categories: list[str]
+    suppliers: list[SupplierSummary]
+    updated_at: datetime
+    scope_notice: str
+    meta: DemoMetadata
+
+
+class AutoReserveSettings(ApiModel):
+    enabled: bool
+    percentage: Literal[0, 2, 3, 4, 5]
+    scope: Literal["qualifying_business_receipts_only"] = (
+        "qualifying_business_receipts_only"
+    )
+    daily_cap: int
+
+
+class PocketGoal(ApiModel):
+    label: str
+    current_amount: int
+    target_amount: int
+    target_date: date | None
+
+
+class PocketRead(ApiModel):
+    balance: int
+    reserved: int
+    available: int
+    protected_minimum: int
+    deposit_alias: str
+    auto_reserve: AutoReserveSettings
+    goal: PocketGoal
+    last_deposit_at: datetime | None
+    meta: DemoMetadata
+
+
+class UpdatePocketSettingsRequest(ApiModel):
+    auto_reserve_enabled: bool
+    reserve_percentage: Literal[0, 2, 3, 4, 5]
+    daily_cap: int = Field(ge=0, le=100_000)
+    protected_minimum: int = Field(ge=0, le=500_000)
+
+    @model_validator(mode="after")
+    def disabled_requires_zero_percentage(self) -> "UpdatePocketSettingsRequest":
+        if not self.auto_reserve_enabled and self.reserve_percentage != 0:
+            raise ValueError(
+                "reservePercentage must be 0 when autoReserveEnabled is false."
+            )
+        if self.auto_reserve_enabled and self.reserve_percentage == 0:
+            raise ValueError(
+                "reservePercentage must be 2, 3, 4, or 5 when enabled."
+            )
+        return self
+
+
+class PocketSimulationRequest(ApiModel):
+    amount: int = Field(gt=0, le=5_000_000)
+    source: ReceiptSource
+    business_purpose: bool
+
+
+class PocketSimulationResponse(ApiModel):
+    qualifying: bool
+    receipt_amount: int
+    projected_repayment: int
+    projected_reserve: int
+    protected_minimum: int
+    projected_settlement_balance: int
+    projected_pocket_balance: int
+    explanation: list[str]
+    meta: DemoMetadata
+
+
+class ReleasePocketRequest(ApiModel):
+    amount: int = Field(gt=0, le=5_000_000)
+    reason: Literal["emergency", "business_expense", "goal_changed", "other"]
+
+
+class TransactionRead(ApiModel):
+    id: str
+    reference: str
+    type: Literal[
+        "DEPOSIT",
+        "RESERVE",
+        "ORDER_PAYMENT",
+        "RELEASE",
+        "REPAYMENT",
+        "REVERSAL",
+        "ADJUSTMENT",
+    ]
+    direction: Literal["credit", "debit"]
+    amount: int
+    description: str
+    channel: str
+    status: Literal["posted", "pending", "reversed"]
+    occurred_at: datetime
+
+
+class RepaymentRead(ApiModel):
+    id: str
+    reference: str
+    facility_reference: str
+    amount: int
+    principal_amount: int
+    fee_amount: int
+    source: str
+    status: Literal["posted", "pending", "failed"]
+    occurred_at: datetime
+
+
+class DecisionInput(ApiModel):
+    label: str
+    value: str
+    status: Literal["positive", "neutral", "attention"]
+    source: str
+
+
+class OpenBankingState(ApiModel):
+    consent_status: Literal["not_requested", "active", "revoked", "expired"]
+    data_use: Literal["affordability_read_only"] = "affordability_read_only"
+    last_refreshed_at: datetime | None
+
+
+class EligibilityDecision(ApiModel):
+    status: CreditStatus
+    offer_id: str | None
+    facility_reference: str | None
+    limit_amount: int
+    proposed_principal: int
+    fee_amount: int
+    total_repayment: int
+    receipt_repayment_percentage: int
+    maximum_term_days: int
+    valid_until: datetime | None
+    completed_cycles: int
+    required_cycles: int
+    reasons: list[str]
+    inputs: list[DecisionInput]
+    safeguards: list[str]
+    open_banking: OpenBankingState
+
+
+class FinanceResponse(ApiModel):
+    eligibility: EligibilityDecision
+    transactions: list[TransactionRead]
+    repayments: list[RepaymentRead]
+    next_cursor: str | None
+    meta: DemoMetadata
+
+
+class CreateCreditOfferRequest(ApiModel):
+    requested_principal: int = Field(gt=0, le=500_000)
+    pocket_contribution: int = Field(default=0, ge=0)
+
+
+class CreditOfferRead(ApiModel):
+    id: str
+    reference: str
+    facility_reference: str | None
+    merchant_id: str
+    order_id: str
+    supplier_id: str
+    supplier_name: str
+    status: CreditStatus
+    principal: int
+    fee: int
+    total_repayment: int
+    outstanding: int
+    receipt_repayment_percentage: int
+    maximum_term_days: int
+    valid_until: datetime
+    accepted_at: datetime | None
+    supplier_paid_at: datetime | None
+    supplier_payment: DemoMetadata | None
+    meta: DemoMetadata
+
+
+class AcceptCreditOfferRequest(ApiModel):
+    accept_terms: Literal[True]
+    authorization_reference: NonBlank
+
+
+class CreateReceiptRequest(ApiModel):
+    merchant_id: str = "mer_amara"
+    external_reference: NonBlank
+    amount: int = Field(gt=0, le=5_000_000)
+    source: ReceiptSource
+    business_purpose: bool
+
+
+class ReceiptAllocationRead(ApiModel):
+    repayment: int
+    reserve: int
+    settlement_net: int
+
+
+class ReceiptRead(ApiModel):
+    id: str
+    reference: str
+    merchant_id: str
+    external_reference: str
+    amount: int
+    source: ReceiptSource
+    business_purpose: bool
+    qualifying: bool
+    status: ReceiptStatus
+    allocation: ReceiptAllocationRead
+    facility_reference: str | None
+    posted_at: datetime
+    reversed_at: datetime | None
+    reversal_reason: str | None
+    meta: DemoMetadata
+
+
+class ReverseReceiptRequest(ApiModel):
+    reason: NonBlank
+
+
+class OverviewPocket(ApiModel):
+    balance: int
+    reserved: int
+    available: int
+    target_amount: int
+    target_label: str
+
+
+class OverviewEligibility(ApiModel):
+    status: Literal["NOT_ELIGIBLE", "ELIGIBLE", "OFFERED", "ACTIVE"]
+    available_amount: int
+    completed_cycles: int
+    required_cycles: int
+
+
+class MonthlyStats(ApiModel):
+    total_deposited: int
+    restock_spend: int
+    group_savings: int
+    completed_orders: int
+
+
+class OverviewResponse(ApiModel):
+    pocket: OverviewPocket
+    active_order: OrderRead | None
+    eligibility: OverviewEligibility
+    monthly_stats: MonthlyStats
+    recent_activity: list[TransactionRead]
+    meta: DemoMetadata
+
+
+class OperationsAlertRead(ApiModel):
+    id: str
+    severity: Literal["critical", "warning", "info"]
+    title: str
+    detail: str
+    entity_label: str
+    created_at: datetime
+    status: Literal["open", "investigating", "resolved"]
+    owner: str | None
+
+
+class AgentHealth(ApiModel):
+    id: str
+    name: str
+    location: str
+    status: Literal["online", "degraded", "offline"]
+    last_seen_at: datetime
+    cash_in_today: int
+    unresolved_count: int
+
+
+class SupplierHealth(ApiModel):
+    id: str
+    name: str
+    status: Literal["healthy", "watch", "suspended"]
+    fulfillment_rate: float
+    open_orders: int
+    delayed_orders: int
+
+
+class ReconciliationRow(ApiModel):
+    id: str
+    reference: str
+    type: Literal[
+        "cash_in", "supplier_settlement", "repayment", "reversal"
+    ]
+    amount: int
+    ledger_state: str
+    external_state: str
+    status: Literal["matched", "pending", "exception"]
+    occurred_at: datetime
+
+
+class MarketSummary(ApiModel):
+    id: str
+    name: str
+
+
+class OperationsMetrics(ApiModel):
+    active_merchants: int
+    cash_in_today: int
+    orders_in_flight: int
+    fulfillment_rate: float
+    exceptions_open: int
+    fraud_loss_bps: int
+
+
+class OperationsDashboard(ApiModel):
+    market: MarketSummary
+    metrics: OperationsMetrics
+    alerts: list[OperationsAlertRead]
+    agents: list[AgentHealth]
+    suppliers: list[SupplierHealth]
+    reconciliations: list[ReconciliationRow]
+    meta: DemoMetadata
+
+
+class AdapterResponse(ApiModel):
+    operation: str
+    reference: str
+    result: str
+    meta: DemoMetadata

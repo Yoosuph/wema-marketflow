@@ -17,6 +17,7 @@ const ahead = (minutes: number) =>
 
 export const demoMeta = {
   mode: "simulated" as const,
+  productionConnection: false,
   generatedAt: new Date(now).toISOString(),
   source: "MarketFlow seeded adapters"
 };
@@ -24,10 +25,14 @@ export const demoMeta = {
 export const demoProfile: MerchantProfile = {
   id: "merchant_demo_001",
   firstName: "Kemi",
-  businessName: "Kemi Daily Needs",
-  marketName: "Abeokuta Market Cluster",
-  stallLabel: "Block C, Stall 18",
+  businessName: "Kemi Community Medicines",
+  businessType: "PPMV",
+  marketName: "Abeokuta Health Retail Cluster",
+  stallLabel: "Licensed PPMV outlet 18",
   phoneMasked: "0803 *** 1842",
+  licenceStatus: "verified",
+  licenceReferenceMasked: "PCN-PPMV-***-1842",
+  channelPartner: "SCIDaR demo facility",
   kycTier: 2,
   kycStatus: "verified",
   language: "English",
@@ -41,38 +46,38 @@ const activeOrder: Order = {
   status: "DISPATCHED",
   createdAt: ago(1_680),
   expectedAt: ahead(190),
-  supplierId: "supplier_prime",
-  supplierName: "Prime Distribution Depot",
-  deliveryLocation: "Cluster collection point, Gate 2",
+  supplierId: "supplier_scidar",
+  supplierName: "SCIDaR Supply Facility · simulated",
+  deliveryLocation: "Licensed-outlet collection point, Gate 2",
   items: [
     {
-      skuId: "sku_rice_10",
-      sku: "RIC-010",
-      name: "Golden Grain Rice",
-      packSize: "10 kg bag",
+      skuId: "sku_ors_100",
+      sku: "ORS-100",
+      name: "Oral rehydration salts",
+      packSize: "100 sachet carton",
       quantity: 2,
-      unitPrice: 18_750,
-      lineTotal: 37_500
+      unitPrice: 12_800,
+      lineTotal: 25_600
     },
     {
-      skuId: "sku_oil_4",
-      sku: "OIL-004",
-      name: "Pure Vegetable Oil",
-      packSize: "4 × 5 L carton",
+      skuId: "sku_para_100",
+      sku: "PAR-100",
+      name: "Paracetamol 500 mg",
+      packSize: "100 × 10 tablet packs",
       quantity: 1,
-      unitPrice: 31_200,
-      lineTotal: 31_200
+      unitPrice: 38_600,
+      lineTotal: 38_600
     }
   ],
   totals: {
-    subtotal: 68_700,
+    subtotal: 64_200,
     deliveryFee: 1_500,
-    groupSavings: 2_400,
-    total: 67_800
+    groupSavings: 1_900,
+    total: 63_800
   },
   funding: {
-    pocketAmount: 60_000,
-    topUpAmount: 7_800,
+    pocketAmount: 58_000,
+    topUpAmount: 5_800,
     shortfall: 0
   },
   timeline: [
@@ -87,7 +92,7 @@ const activeOrder: Order = {
       id: "event_2",
       status: "FUNDED",
       label: "Funds reserved",
-      detail: "₦67,800 reserved. Supplier is not paid until delivery confirmation.",
+      detail: "₦63,800 reserved. Supplier is not paid until delivery confirmation.",
       occurredAt: ago(1_610)
     },
     {
@@ -207,7 +212,7 @@ export const demoTransactions: Transaction[] = [
     type: "RESERVE",
     direction: "credit",
     amount: 2_500,
-    description: "10% of qualifying business receipt",
+    description: "3% of qualifying business receipt",
     channel: "Wema business receipt",
     status: "posted",
     occurredAt: ago(2_880)
@@ -242,7 +247,7 @@ export const demoOverview: Overview = {
     reserved: 60_000,
     available: 26_400,
     targetAmount: 120_000,
-    targetLabel: "Next FMCG restock"
+    targetLabel: "Next essential-health restock"
   },
   activeOrder,
   eligibility: {
@@ -264,145 +269,140 @@ export const demoOverview: Overview = {
 export const demoCatalogue: CatalogueResponse = {
   items: [
     {
-      id: "sku_rice_10",
-      sku: "RIC-010",
-      name: "Golden Grain Rice",
-      category: "Food staples",
-      packSize: "10 kg bag",
-      unitPrice: 18_750,
-      previousPrice: 19_400,
+      id: "sku_ors_100",
+      sku: "ORS-100",
+      name: "Oral rehydration salts",
+      category: "Essential medicines",
+      packSize: "100 sachet carton",
+      unitPrice: 12_800,
+      previousPrice: 13_200,
       minimumQuantity: 1,
       maximumQuantity: 10,
       stockStatus: "in_stock",
-      supplierId: "supplier_prime",
-      supplierName: "Prime Distribution Depot",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(1_440)
     },
     {
-      id: "sku_oil_4",
-      sku: "OIL-004",
-      name: "Pure Vegetable Oil",
-      category: "Food staples",
-      packSize: "4 × 5 L carton",
-      unitPrice: 31_200,
-      previousPrice: 32_000,
+      id: "sku_para_100",
+      sku: "PAR-100",
+      name: "Paracetamol 500 mg",
+      category: "Essential medicines",
+      packSize: "100 × 10 tablet packs",
+      unitPrice: 38_600,
+      previousPrice: 39_400,
       minimumQuantity: 1,
       maximumQuantity: 6,
       stockStatus: "in_stock",
-      supplierId: "supplier_prime",
-      supplierName: "Prime Distribution Depot",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(1_440)
     },
     {
-      id: "sku_sugar_20",
-      sku: "SUG-020",
-      name: "Refined Sugar Sachets",
-      category: "Food staples",
-      packSize: "20 × 500 g carton",
-      unitPrice: 16_850,
+      id: "sku_zinc_100",
+      sku: "ZNC-100",
+      name: "Zinc 20 mg dispersible tablets",
+      category: "Essential medicines",
+      packSize: "100 × 10 tablet packs",
+      unitPrice: 29_500,
       previousPrice: null,
       minimumQuantity: 1,
       maximumQuantity: 8,
       stockStatus: "low_stock",
-      supplierId: "supplier_prime",
-      supplierName: "Prime Distribution Depot",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(1_440)
     },
     {
-      id: "sku_milk_48",
-      sku: "MLK-048",
-      name: "Filled Milk Sachets",
-      category: "Beverages",
-      packSize: "48 sachet carton",
-      unitPrice: 14_600,
-      previousPrice: 15_100,
+      id: "sku_antacid_24",
+      sku: "ANT-024",
+      name: "Antacid suspension",
+      category: "Approved OTC",
+      packSize: "24 × 200 ml carton",
+      unitPrice: 24_900,
+      previousPrice: 25_600,
       minimumQuantity: 1,
       maximumQuantity: 10,
       stockStatus: "in_stock",
-      supplierId: "supplier_prime",
-      supplierName: "Prime Distribution Depot",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(1_440)
     },
     {
-      id: "sku_malt_24",
-      sku: "MLT-024",
-      name: "Malt Drink",
-      category: "Beverages",
-      packSize: "24 × 33 cl crate",
-      unitPrice: 12_900,
+      id: "sku_antiseptic_24",
+      sku: "ASP-024",
+      name: "Antiseptic solution",
+      category: "First aid",
+      packSize: "24 × 250 ml carton",
+      unitPrice: 27_400,
       previousPrice: null,
-      minimumQuantity: 2,
+      minimumQuantity: 1,
       maximumQuantity: 12,
       stockStatus: "in_stock",
-      supplierId: "supplier_central",
-      supplierName: "Central Drinks Wholesale",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(720)
     },
     {
-      id: "sku_soap_48",
-      sku: "SOP-048",
-      name: "Laundry Bar Soap",
-      category: "Household",
-      packSize: "48 bar carton",
-      unitPrice: 20_400,
-      previousPrice: 21_100,
+      id: "sku_gloves_100",
+      sku: "GLV-100",
+      name: "Disposable examination gloves",
+      category: "Health supplies",
+      packSize: "100 glove box",
+      unitPrice: 9_800,
+      previousPrice: 10_200,
       minimumQuantity: 1,
       maximumQuantity: 8,
       stockStatus: "in_stock",
-      supplierId: "supplier_home",
-      supplierName: "HomeCare Partners",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(2_880)
     },
     {
-      id: "sku_detergent_80",
-      sku: "DET-080",
-      name: "Detergent Sachets",
-      category: "Household",
-      packSize: "80 sachet bag",
-      unitPrice: 13_250,
-      previousPrice: 13_900,
+      id: "sku_thermometer_12",
+      sku: "THM-012",
+      name: "Digital thermometers",
+      category: "Health supplies",
+      packSize: "12 unit pack",
+      unitPrice: 18_600,
+      previousPrice: 19_100,
       minimumQuantity: 1,
       maximumQuantity: 12,
       stockStatus: "in_stock",
-      supplierId: "supplier_home",
-      supplierName: "HomeCare Partners",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(2_880)
     },
     {
-      id: "sku_tissue_12",
-      sku: "TIS-012",
-      name: "Toilet Tissue",
-      category: "Household",
-      packSize: "12 × 10 roll bale",
-      unitPrice: 17_700,
+      id: "sku_net_10",
+      sku: "NET-010",
+      name: "Long-lasting insecticidal nets",
+      category: "Prevention",
+      packSize: "10 net bale",
+      unitPrice: 22_500,
       previousPrice: null,
       minimumQuantity: 1,
       maximumQuantity: 8,
       stockStatus: "out_of_stock",
-      supplierId: "supplier_home",
-      supplierName: "HomeCare Partners",
+      supplierId: "supplier_scidar",
+      supplierName: "SCIDaR Supply Facility · simulated",
       priceValidUntil: ahead(2_880)
     }
   ],
-  categories: ["All", "Food staples", "Beverages", "Household"],
+  categories: [
+    "All",
+    "Essential medicines",
+    "Approved OTC",
+    "First aid",
+    "Health supplies",
+    "Prevention"
+  ],
   suppliers: [
     {
-      id: "supplier_prime",
-      name: "Prime Distribution Depot",
-      fulfillmentLabel: "Gate 2 cluster delivery",
+      id: "supplier_scidar",
+      name: "SCIDaR Supply Facility · simulated",
+      fulfillmentLabel: "Licensed-outlet cluster delivery",
       minimumOrder: 25_000
-    },
-    {
-      id: "supplier_central",
-      name: "Central Drinks Wholesale",
-      fulfillmentLabel: "Market pickup",
-      minimumOrder: 20_000
-    },
-    {
-      id: "supplier_home",
-      name: "HomeCare Partners",
-      fulfillmentLabel: "Block C cluster delivery",
-      minimumOrder: 20_000
     }
   ],
   updatedAt: ago(12),
@@ -417,12 +417,12 @@ export const demoPocket: Pocket = {
   depositAlias: "KEMI-RESTOCK-18",
   autoReserve: {
     enabled: true,
-    percentage: 10,
+    percentage: 3,
     scope: "qualifying_business_receipts_only",
     dailyCap: 8_000
   },
   goal: {
-    label: "Next FMCG restock",
+    label: "Next essential-health restock",
     currentAmount: 86_400,
     targetAmount: 120_000,
     targetDate: ahead(10_080)
@@ -519,8 +519,8 @@ export const demoFinance: FinanceResponse = {
 
 export const demoOperations: OperationsDashboard = {
   market: {
-    id: "market_abeokuta_01",
-    name: "Abeokuta Market Cluster"
+    id: "market_abeokuta_health_01",
+    name: "Abeokuta Health Retail Cluster"
   },
   metrics: {
     activeMerchants: 184,
@@ -547,8 +547,8 @@ export const demoOperations: OperationsDashboard = {
       severity: "warning",
       title: "Supplier delivery outside SLA",
       detail:
-        "Three Central Drinks orders are more than 90 minutes beyond the dispatch estimate.",
-      entityLabel: "Central Drinks Wholesale",
+        "Three simulated facility orders are more than 90 minutes beyond the dispatch estimate.",
+      entityLabel: "SCIDaR Supply Facility · simulated",
       createdAt: ago(72),
       status: "investigating",
       owner: "T. Adebayo"
@@ -596,28 +596,12 @@ export const demoOperations: OperationsDashboard = {
   ],
   suppliers: [
     {
-      id: "supplier_prime",
-      name: "Prime Distribution Depot",
-      status: "healthy",
-      fulfillmentRate: 98.2,
-      openOrders: 14,
-      delayedOrders: 0
-    },
-    {
-      id: "supplier_central",
-      name: "Central Drinks Wholesale",
+      id: "supplier_scidar",
+      name: "SCIDaR Supply Facility · simulated",
       status: "watch",
-      fulfillmentRate: 91.7,
-      openOrders: 8,
+      fulfillmentRate: 96.4,
+      openOrders: 27,
       delayedOrders: 3
-    },
-    {
-      id: "supplier_home",
-      name: "HomeCare Partners",
-      status: "healthy",
-      fulfillmentRate: 97.5,
-      openOrders: 5,
-      delayedOrders: 0
     }
   ],
   reconciliations: [
@@ -664,4 +648,3 @@ export const demoOperations: OperationsDashboard = {
   ],
   meta: demoMeta
 };
-
