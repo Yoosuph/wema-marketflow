@@ -2,11 +2,13 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  CircleDollarSign,
   ClipboardCheck,
   Clock3,
   Copy,
   Eye,
   KeyRound,
+  Landmark,
   MapPin,
   Package,
   PackageCheck,
@@ -36,6 +38,7 @@ import type { Order, OrderStatus } from "../types";
 type OrderFilter = "active" | "completed" | "all";
 
 const activeStatuses: OrderStatus[] = [
+  "DRAFT",
   "AWAITING_FUNDING",
   "FUNDED",
   "DISPATCHED",
@@ -86,6 +89,12 @@ export function OrdersView() {
   const [deliveryOtp, setDeliveryOtp] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [fundingSource, setFundingSource] = useState<
+    "pocket" | "settlement_balance"
+  >("settlement_balance");
+  const [transitioning, setTransitioning] = useState<string | null>(null);
+  const [transitionError, setTransitionError] = useState<string | null>(null);
+  const [otpWarning, setOtpWarning] = useState<string | null>(null);
   const { copied, copy } = useCopyToClipboard();
 
   const orders = resource.data ?? [];
@@ -115,21 +124,71 @@ export function OrdersView() {
     filteredOrders[0] ??
     null;
 
+  function replaceOrder(updated: Order) {
+    resource.setData((current) =>
+      current?.map((order) =>
+        order.id === updated.id ? updated : order
+      ) ?? null
+    );
+  }
+
+  async function runTransition(
+    key: string,
+    successTitle: string,
+    successDetail: string,
+    action: () => Promise<Order>
+  ) {
+    setTransitioning(key);
+    setTransitionError(null);
+    try {
+      const updated = await action();
+      replaceOrder(updated);
+      notify(successTitle, { detail: successDetail });
+    } catch (error) {
+      setTransitionError(
+        error instanceof Error
+          ? error.message
+          : "The order could not move to the next state."
+      );
+    } finally {
+      setTransitioning(null);
+    }
+  }
+
+  async function revealDemoOtp() {
+    if (!selected) return;
+    setTransitioning("otp");
+    setTransitionError(null);
+    try {
+      const response = await api.getDemoDeliveryOtp(selected.id);
+      setDeliveryOtp(response.deliveryOtp);
+      setOtpWarning(response.warning);
+      notify("Demo delivery code loaded", {
+        detail: "Inspect the fictional stock before confirming delivery."
+      });
+    } catch (error) {
+      setTransitionError(
+        error instanceof Error
+          ? error.message
+          : "The demo delivery code could not be loaded."
+      );
+    } finally {
+      setTransitioning(null);
+    }
+  }
+
   async function confirmDelivery() {
     if (!selected || deliveryOtp.length !== 6) return;
     setConfirming(true);
     setConfirmError(null);
     try {
       const updated = await api.confirmDelivery(selected.id, deliveryOtp);
-      resource.setData((current) =>
-        current?.map((order) =>
-          order.id === updated.id ? updated : order
-        ) ?? null
-      );
+      replaceOrder(updated);
       setDeliveryOtp("");
-      notify("Delivery verified", {
+      setOtpWarning(null);
+      notify("Delivery confirmed", {
         detail:
-          "Supplier settlement and the verified trade record were created."
+          "The demo OTP matched. Verify the three evidence records next."
       });
     } catch (error) {
       setConfirmError(
@@ -139,6 +198,32 @@ export function OrdersView() {
       );
     } finally {
       setConfirming(false);
+    }
+  }
+
+  async function prepareTopUp() {
+    if (!selected) return;
+    setTransitioning("top-up");
+    setTransitionError(null);
+    try {
+      const offer = await api.prepareTopUp(
+        selected.id,
+        selected.totals.total
+      );
+      notify("Transparent top-up offer prepared", {
+        detail: `${formatMoney(
+          offer.principal
+        )} is available only for this approved supplier order.`
+      });
+      navigate("finance");
+    } catch (error) {
+      setTransitionError(
+        error instanceof Error
+          ? error.message
+          : "The top-up offer could not be prepared."
+      );
+    } finally {
+      setTransitioning(null);
     }
   }
 
@@ -176,9 +261,10 @@ export function OrdersView() {
 
   return (
     <div className="page-stack">
-      <InlineNotice title="Delivery OTP releases settlement" tone="warning">
-        Inspect every item first. Entering the OTP confirms delivery and allows
-        Wema to settle the simulated supplier.
+      <InlineNotice title="Delivery OTP records inspection" tone="warning">
+        Inspect every fictional item first. The OTP confirms delivery; a
+        separate verification step then matches invoice, held funds and
+        delivery evidence before simulated settlement.
       </InlineNotice>
 
       <div className="order-workspace">
@@ -213,6 +299,8 @@ export function OrdersView() {
                     setSelectedId(order.id);
                     setDeliveryOtp("");
                     setConfirmError(null);
+                    setTransitionError(null);
+                    setOtpWarning(null);
                   }}
                 />
               ))}
@@ -283,6 +371,212 @@ export function OrdersView() {
                 <strong>{formatMoney(selected.totals.total)}</strong>
               </div>
             </div>
+
+            <section className="demo-order-controls">
+              <div className="demo-order-controls-heading">
+                <span className="demo-control-icon">
+                  <Landmark aria-hidden="true" />
+                </span>
+                <div>
+                  <strong>Demo order controls</strong>
+                  <span>
+                    Each command calls the current simulated API state
+                    transition.
+                  </span>
+                </div>
+                <SimulationTag
+                  mode={selected.meta.mode}
+                  source={selected.meta.source}
+                />
+              </div>
+
+              <div className="demo-order-actions">
+                {selected.status === "DRAFT" && (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={transitioning !== null}
+                    onClick={() =>
+                      void runTransition(
+                        "submit",
+                        "Order submitted",
+                        "The simulated supplier invoice is now frozen.",
+                        () => api.submitOrder(selected.id)
+                      )
+                    }
+                  >
+                    {transitioning === "submit" ? (
+                      <Spinner label="Submitting order" />
+                    ) : (
+                      <>
+                        <ClipboardCheck size={18} aria-hidden="true" />
+                        Submit demo order
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {selected.status === "AWAITING_FUNDING" && (
+                  <>
+                    <label className="demo-funding-source">
+                      <span>Simulated funding source</span>
+                      <select
+                        value={fundingSource}
+                        onChange={(event) =>
+                          setFundingSource(
+                            event.target.value as
+                              | "pocket"
+                              | "settlement_balance"
+                          )
+                        }
+                        disabled={transitioning !== null}
+                      >
+                        <option value="settlement_balance">
+                          Settlement balance
+                        </option>
+                        <option value="pocket">Restock pocket</option>
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      disabled={transitioning !== null}
+                      onClick={() =>
+                        void runTransition(
+                          "fund",
+                          "Exact funds held",
+                          `${formatMoney(
+                            selected.totals.total
+                          )} is recorded in the simulated internal hold.`,
+                          () =>
+                            api.fundOrder(selected.id, {
+                              fundingSource,
+                              pocketAmount:
+                                fundingSource === "pocket"
+                                  ? selected.totals.total
+                                  : 0,
+                              settlementAmount:
+                                fundingSource === "settlement_balance"
+                                  ? selected.totals.total
+                                  : 0
+                            })
+                        )
+                      }
+                    >
+                      {transitioning === "fund" ? (
+                        <Spinner label="Holding demo funds" />
+                      ) : (
+                        <>
+                          <Landmark size={18} aria-hidden="true" />
+                          Hold exact demo funds
+                        </>
+                      )}
+                    </button>
+                    <span className="demo-action-divider">or</span>
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      disabled={transitioning !== null}
+                      onClick={() => void prepareTopUp()}
+                    >
+                      {transitioning === "top-up" ? (
+                        <Spinner label="Preparing offer" />
+                      ) : (
+                        <>
+                          <CircleDollarSign
+                            size={18}
+                            aria-hidden="true"
+                          />
+                          Prepare supplier-paid top-up
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
+
+                {selected.status === "FUNDED" && (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={transitioning !== null}
+                    onClick={() =>
+                      void runTransition(
+                        "dispatch",
+                        "Demo stock dispatched",
+                        "The simulated supplier recorded dispatch evidence.",
+                        () => api.dispatchOrder(selected.id)
+                      )
+                    }
+                  >
+                    {transitioning === "dispatch" ? (
+                      <Spinner label="Dispatching stock" />
+                    ) : (
+                      <>
+                        <Truck size={18} aria-hidden="true" />
+                        Dispatch demo stock
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {selected.status === "DISPATCHED" && (
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    disabled={transitioning !== null}
+                    onClick={() => void revealDemoOtp()}
+                  >
+                    {transitioning === "otp" ? (
+                      <Spinner label="Loading demo OTP" />
+                    ) : (
+                      <>
+                        <Eye size={18} aria-hidden="true" />
+                        Get demo delivery OTP
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {selected.status === "DELIVERED" && (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={transitioning !== null}
+                    onClick={() =>
+                      void runTransition(
+                        "verify",
+                        "Trade evidence verified",
+                        "The simulated settlement and immutable trade record are complete.",
+                        () => api.verifyOrder(selected.id)
+                      )
+                    }
+                  >
+                    {transitioning === "verify" ? (
+                      <Spinner label="Verifying evidence" />
+                    ) : (
+                      <>
+                        <PackageCheck size={18} aria-hidden="true" />
+                        Verify demo trade record
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {selected.status === "VERIFIED" && (
+                  <span className="demo-workflow-complete">
+                    <CheckCircle2 size={18} aria-hidden="true" />
+                    Demo trade record complete
+                  </span>
+                )}
+              </div>
+
+              {transitionError && (
+                <div className="form-error" role="alert">
+                  <ShieldAlert size={17} aria-hidden="true" />
+                  {transitionError}
+                </div>
+              )}
+            </section>
 
             <section className="order-detail-section">
               <SectionHeading
@@ -357,21 +651,12 @@ export function OrdersView() {
                     ) : (
                       <>
                         <CheckCircle2 size={18} aria-hidden="true" />
-                        Confirm and settle
+                        Confirm demo delivery
                       </>
                     )}
                   </button>
-                  {apiRuntime.previewEnabled && (
-                    <button
-                      type="button"
-                      className="button button-quiet"
-                      onClick={() => setDeliveryOtp("482913")}
-                    >
-                      <Eye size={17} aria-hidden="true" />
-                      Use simulated OTP
-                    </button>
-                  )}
                 </div>
+                {otpWarning && <small>{otpWarning}</small>}
                 <small id="otp-help">
                   MarketFlow staff and agents must never ask for your banking
                   PIN.
@@ -426,6 +711,12 @@ export function OrdersView() {
                   <dd>{formatMoney(selected.funding.topUpAmount)}</dd>
                 </div>
                 <div>
+                  <dt>Settlement balance</dt>
+                  <dd>
+                    {formatMoney(selected.funding.settlementAmount ?? 0)}
+                  </dd>
+                </div>
+                <div>
                   <dt>Cluster saving</dt>
                   <dd>-{formatMoney(selected.totals.groupSavings)}</dd>
                 </div>
@@ -454,4 +745,3 @@ export function OrdersView() {
     </div>
   );
 }
-

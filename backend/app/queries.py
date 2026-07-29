@@ -24,14 +24,21 @@ ORDER_OPTIONS = (
 )
 
 
+def canonical_merchant_id(merchant_id: str) -> str:
+    return {
+        "merchant_demo_001": "mer_amara",
+    }.get(merchant_id, merchant_id)
+
+
 async def require_merchant(
     session: AsyncSession,
     merchant_id: str,
 ) -> Merchant:
+    canonical_id = canonical_merchant_id(merchant_id)
     merchant = (
         await session.execute(
             select(Merchant)
-            .where(Merchant.id == merchant_id)
+            .where(Merchant.id == canonical_id)
             .options(
                 selectinload(Merchant.pocket),
                 selectinload(Merchant.credit_offers),

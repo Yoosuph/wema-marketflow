@@ -238,7 +238,7 @@ async def fund_order(
         label="Funds held",
         detail="Exact order funds were moved into an internal simulated hold.",
     )
-    merchant.pocket.balance_kobo -= pocket_kobo
+    merchant.pocket.reserved_kobo += pocket_kobo
     merchant.settlement_balance_kobo -= settlement_kobo
     order.pocket_amount_kobo = pocket_kobo
     order.settlement_amount_kobo = settlement_kobo
@@ -325,6 +325,7 @@ async def confirm_delivery(
 
 async def verify_order(session: AsyncSession, order_id: str) -> TradeRecord:
     order = await require_order(session, order_id)
+    merchant = await require_merchant(session, order.merchant_id)
     pre_settlement_evidence = {
         "invoice": bool(order.invoice_reference),
         "funding_hold": bool(
@@ -343,6 +344,17 @@ async def verify_order(session: AsyncSession, order_id: str) -> TradeRecord:
         )
     settlement_at = now_utc()
     order.settlement_reference = f"NIP-DEMO-{order.reference}"
+    if order.pocket_amount_kobo:
+        if (
+            merchant.pocket.reserved_kobo < order.pocket_amount_kobo
+            or merchant.pocket.balance_kobo < order.pocket_amount_kobo
+        ):
+            raise DomainConflict(
+                "POCKET_HOLD_INCONSISTENT",
+                "The held pocket contribution cannot be settled.",
+            )
+        merchant.pocket.reserved_kobo -= order.pocket_amount_kobo
+        merchant.pocket.balance_kobo -= order.pocket_amount_kobo
     session.add(
         make_balanced_event(
             reference=f"LED-{order.reference}-SETTLE",
@@ -362,6 +374,26 @@ async def verify_order(session: AsyncSession, order_id: str) -> TradeRecord:
     )
     if order.credit_offer is not None:
         offer = order.credit_offer
+        session.add(
+            make_balanced_event(
+                reference=f"LED-{order.reference}-FACILITY-ACTIVATE",
+                merchant_id=order.merchant_id,
+                entity_type="credit_facility",
+                entity_id=offer.id,
+                event_type=LedgerType.ADJUSTMENT.value,
+                customer_direction="debit",
+                amount_kobo=offer.principal_kobo,
+                description=(
+                    f"Facility receivable activated after delivery for "
+                    f"{order.reference}"
+                ),
+                channel="simulated_wema_lending",
+                status="posted",
+                occurred_at=settlement_at,
+                debit_account="inventory_facility_receivable",
+                credit_account="inventory_facility_commitment",
+            )
+        )
         offer.status = transition_credit(
             CreditStatus(offer.status), CreditStatus.ACTIVE
         ).value
@@ -387,6 +419,55 @@ async def verify_order(session: AsyncSession, order_id: str) -> TradeRecord:
 
 async def cancel_order(session: AsyncSession, order_id: str) -> Order:
     order = await require_order(session, order_id)
+    current = OrderStatus(order.status)
+    if current == OrderStatus.REFUND_PENDING:
+        merchant = await require_merchant(session, order.merchant_id)
+        released_at = now_utc()
+        if order.pocket_amount_kobo:
+            if merchant.pocket.reserved_kobo < order.pocket_amount_kobo:
+                raise DomainConflict(
+                    "POCKET_HOLD_INCONSISTENT",
+                    "The pocket hold cannot be released automatically.",
+                )
+            merchant.pocket.reserved_kobo -= order.pocket_amount_kobo
+            session.add(
+                make_balanced_event(
+                    reference=f"LED-{order.reference}-HOLD-RELEASE-POCKET",
+                    merchant_id=merchant.id,
+                    entity_type="order",
+                    entity_id=order.id,
+                    event_type=LedgerType.RELEASE.value,
+                    customer_direction="credit",
+                    amount_kobo=order.pocket_amount_kobo,
+                    description=f"Pocket hold released for {order.reference}",
+                    channel="marketflow_internal_hold",
+                    status="posted",
+                    occurred_at=released_at,
+                    debit_account="order_funding_hold_liability",
+                    credit_account="restock_pocket_liability",
+                )
+            )
+        if order.settlement_amount_kobo:
+            merchant.settlement_balance_kobo += order.settlement_amount_kobo
+            session.add(
+                make_balanced_event(
+                    reference=f"LED-{order.reference}-HOLD-RELEASE-SETTLEMENT",
+                    merchant_id=merchant.id,
+                    entity_type="order",
+                    entity_id=order.id,
+                    event_type=LedgerType.RELEASE.value,
+                    customer_direction="credit",
+                    amount_kobo=order.settlement_amount_kobo,
+                    description=f"Settlement hold released for {order.reference}",
+                    channel="marketflow_internal_hold",
+                    status="posted",
+                    occurred_at=released_at,
+                    debit_account="order_funding_hold_liability",
+                    credit_account="merchant_settlement_liability",
+                )
+            )
+        order.funded_amount_kobo = 0
+        order.funding_hold_reference = None
     _move_order(
         order,
         OrderStatus.CANCELLED,
@@ -399,6 +480,11 @@ async def cancel_order(session: AsyncSession, order_id: str) -> Order:
 
 async def request_refund(session: AsyncSession, order_id: str) -> Order:
     order = await require_order(session, order_id)
+    if order.credit_offer is not None:
+        raise DomainConflict(
+            "CREDIT_CANCELLATION_REQUIRES_REVIEW",
+            "An accepted facility hold requires a human cancellation review.",
+        )
     _move_order(
         order,
         OrderStatus.REFUND_PENDING,

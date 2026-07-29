@@ -206,10 +206,6 @@ class TradeRecordRead(ApiModel):
     meta: DemoMetadata
 
 
-class StockStatus(str):
-    pass
-
-
 class CatalogueItemRead(ApiModel):
     id: str
     sku: str
@@ -369,6 +365,7 @@ class EligibilityDecision(ApiModel):
     maximum_term_days: int
     fee_rate_percent: float
     effective_annual_rate_percent: float
+    effective_annual_rate: str
     pricing_basis: str
     late_treatment: str
     early_repayment_treatment: str
@@ -415,6 +412,7 @@ class CreditOfferRead(ApiModel):
     supplier_paid_at: datetime | None
     fee_rate_percent: float
     effective_annual_rate_percent: float
+    effective_annual_rate: str
     pricing_basis: str
     late_treatment: str
     early_repayment_treatment: str

@@ -5,9 +5,7 @@ import {
   BookOpenCheck,
   Check,
   CheckCircle2,
-  CircleDollarSign,
   Database,
-  FileText,
   Info,
   Landmark,
   Printer,
@@ -104,10 +102,8 @@ export function FinanceView() {
     setMutating(true);
     setMutationError(null);
     try {
-      const eligibility = await api.acceptOffer(offerId);
-      resource.setData((current) =>
-        current ? { ...current, eligibility } : current
-      );
+      const finance = await api.acceptOffer(offerId);
+      resource.setData(finance);
       setAcceptOpen(false);
       setAcceptedDisclosure(false);
       notify("Top-up offer accepted", {
@@ -217,6 +213,22 @@ export function FinanceView() {
             <strong>{eligibility.maximumTermDays} days</strong>
           </div>
           <div>
+            <span>Fee rate</span>
+            <strong>
+              {eligibility.feeRatePercent !== undefined
+                ? `${eligibility.feeRatePercent}%`
+                : "See fixed fee"}
+            </strong>
+          </div>
+          <div>
+            <span>Effective annual rate</span>
+            <strong>
+              {eligibility.effectiveAnnualRatePercent !== undefined
+                ? `${eligibility.effectiveAnnualRatePercent}%`
+                : "Not supplied"}
+            </strong>
+          </div>
+          <div>
             <span>Offer valid until</span>
             <strong>{formatDate(eligibility.validUntil)}</strong>
           </div>
@@ -252,15 +264,17 @@ export function FinanceView() {
                 <Check size={18} aria-hidden="true" />
                 Review and accept
               </button>
-              <button
-                type="button"
-                className="button button-quiet"
-                onClick={() => void declineOffer()}
-                disabled={mutating}
-              >
-                <X size={17} aria-hidden="true" />
-                Decline offer
-              </button>
+              {apiRuntime.previewEnabled && (
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  onClick={() => void declineOffer()}
+                  disabled={mutating}
+                >
+                  <X size={17} aria-hidden="true" />
+                  Decline preview offer
+                </button>
+              )}
             </>
           )}
           {isAccepted && eligibility.facilityReference && (
@@ -586,4 +600,3 @@ export function FinanceView() {
     </div>
   );
 }
-

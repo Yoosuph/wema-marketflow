@@ -11,13 +11,13 @@ export interface MerchantProfile {
   id: string;
   firstName: string;
   businessName: string;
-  businessType: "PPMV" | "COMMUNITY_PHARMACY";
+  businessType: string;
   marketName: string;
   stallLabel: string;
   phoneMasked: string;
-  licenceStatus: "verified" | "review" | "expired";
-  licenceReferenceMasked: string;
-  channelPartner: string;
+  licenceStatus?: "verified" | "review" | "expired";
+  licenceReferenceMasked?: string;
+  channelPartner?: string;
   kycTier: 1 | 2 | 3;
   kycStatus: "verified" | "review" | "action_required";
   language: string;
@@ -76,6 +76,7 @@ export interface Order {
   totals: MoneyBreakdown;
   funding: {
     pocketAmount: number;
+    settlementAmount?: number;
     topUpAmount: number;
     shortfall: number;
   };
@@ -139,6 +140,7 @@ export interface CatalogueResponse {
   categories: string[];
   suppliers: SupplierSummary[];
   updatedAt: string;
+  scopeNotice?: string;
   meta: DemoMetadata;
 }
 
@@ -230,6 +232,12 @@ export interface EligibilityDecision {
   totalRepayment: number;
   receiptRepaymentPercentage: number;
   maximumTermDays: number;
+  feeRatePercent?: number;
+  effectiveAnnualRatePercent?: number;
+  pricingBasis?: string;
+  lateTreatment?: string;
+  earlyRepaymentTreatment?: string;
+  complaintRoute?: string;
   validUntil: string | null;
   completedCycles: number;
   requiredCycles: number;
@@ -325,4 +333,57 @@ export interface UpdatePocketSettingsPayload {
 export interface ReleasePocketPayload {
   amount: number;
   reason: "emergency" | "business_expense" | "goal_changed" | "other";
+}
+
+export interface FundOrderPayload {
+  fundingSource: "pocket" | "settlement_balance";
+  pocketAmount: number;
+  settlementAmount: number;
+}
+
+export interface DemoOtpResponse {
+  orderId: string;
+  deliveryOtp: string;
+  expiresWhenOrderLeavesStatus: "DISPATCHED";
+  warning: string;
+  meta: DemoMetadata;
+}
+
+export interface TradeRecord {
+  id: string;
+  orderId: string;
+  invoiceReference: string;
+  settlementReference: string;
+  deliveryReference: string;
+  verifiedAt: string;
+  evidence: Array<"invoice" | "settlement" | "delivery">;
+  meta: DemoMetadata;
+}
+
+export interface CreditOffer {
+  id: string;
+  reference: string;
+  facilityReference: string | null;
+  merchantId: string;
+  orderId: string;
+  supplierId: string;
+  supplierName: string;
+  status: EligibilityDecision["status"];
+  principal: number;
+  fee: number;
+  totalRepayment: number;
+  outstanding: number;
+  receiptRepaymentPercentage: number;
+  maximumTermDays: number;
+  validUntil: string;
+  acceptedAt: string | null;
+  supplierPaidAt: string | null;
+  feeRatePercent: number;
+  effectiveAnnualRatePercent: number;
+  pricingBasis: string;
+  lateTreatment: string;
+  earlyRepaymentTreatment: string;
+  complaintRoute: string;
+  supplierPayment: DemoMetadata | null;
+  meta: DemoMetadata;
 }

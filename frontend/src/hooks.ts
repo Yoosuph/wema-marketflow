@@ -3,7 +3,9 @@ import {
   useEffect,
   useRef,
   useState,
-  type DependencyList
+  type DependencyList,
+  type Dispatch,
+  type SetStateAction
 } from "react";
 
 export interface ResourceState<T> {
@@ -12,7 +14,7 @@ export interface ResourceState<T> {
   loading: boolean;
   refreshing: boolean;
   reload: () => Promise<void>;
-  setData: React.Dispatch<React.SetStateAction<T | null>>;
+  setData: Dispatch<SetStateAction<T | null>>;
 }
 
 export function useResource<T>(
@@ -96,4 +98,3 @@ export function useCopyToClipboard(timeout = 1_800) {
 
   return { copied, copy };
 }
-

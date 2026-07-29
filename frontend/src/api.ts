@@ -11,13 +11,17 @@ import {
 import type {
   CatalogueResponse,
   CreateOrderPayload,
+  CreditOffer,
+  DemoOtpResponse,
   FinanceResponse,
+  FundOrderPayload,
   MerchantProfile,
   OperationsDashboard,
   Order,
   Overview,
   Pocket,
   ReleasePocketPayload,
+  TradeRecord,
   UpdatePocketSettingsPayload
 } from "./types";
 
@@ -25,7 +29,7 @@ const configuredBaseUrl =
   import.meta.env.VITE_API_URL?.trim() || "/api/v1";
 const API_BASE_URL = configuredBaseUrl.replace(/\/+$/, "");
 const MERCHANT_ID =
-  import.meta.env.VITE_MERCHANT_ID?.trim() || "merchant_demo_001";
+  import.meta.env.VITE_MERCHANT_ID?.trim() || "mer_amara";
 const API_TOKEN = import.meta.env.VITE_API_TOKEN?.trim();
 const PREVIEW_STORAGE_KEY = "marketflow:preview-enabled";
 
@@ -133,13 +137,17 @@ async function request<T>(path: string, options: RequestOptions = {}) {
         body = null;
       }
       const nestedDetail =
-        body?.detail && typeof body.detail === "object"
-          ? body.detail.message
-          : body?.detail;
+        typeof body?.detail === "string"
+          ? body.detail
+          : body?.detail?.message;
+      const errorMessage =
+        typeof body?.message === "string"
+          ? body.message
+          : typeof nestedDetail === "string"
+            ? nestedDetail
+            : `MarketFlow request failed (${response.status}).`;
       throw new ApiError(
-        body?.message ||
-          nestedDetail ||
-          `MarketFlow request failed (${response.status}).`,
+        errorMessage,
         response.status,
         body?.code || `http_${response.status}`,
         body
@@ -179,6 +187,60 @@ let previewOperations = structuredClone(demoOperations);
 async function preview<T>(factory: () => T, milliseconds?: number) {
   await wait(milliseconds);
   return structuredClone(factory());
+}
+
+function requirePreviewOrder(orderId: string) {
+  const index = previewOrders.findIndex((item) => item.id === orderId);
+  const order = previewOrders[index];
+  if (index < 0 || !order) {
+    throw new ApiError("Order not found.", 404, "order_not_found");
+  }
+  return { index, order };
+}
+
+function advancePreviewOrder(
+  orderId: string,
+  expected: Order["status"],
+  status: Order["status"],
+  label: string,
+  detail: string,
+  updates: Partial<Order> = {}
+) {
+  const { index, order } = requirePreviewOrder(orderId);
+  if (order.status !== expected) {
+    throw new ApiError(
+      `Order must be ${expected.toLowerCase().replaceAll("_", " ")} first.`,
+      409,
+      "invalid_state_transition"
+    );
+  }
+
+  const occurredAt = new Date().toISOString();
+  const hasTargetEvent = order.timeline.some((event) => event.status === status);
+  const timeline = order.timeline.map((event) => ({
+    ...event,
+    occurredAt: event.status === status ? occurredAt : event.occurredAt,
+    current: event.status === status
+  }));
+  if (!hasTargetEvent) {
+    timeline.push({
+      id: crypto.randomUUID(),
+      status,
+      label,
+      detail,
+      occurredAt,
+      current: true
+    });
+  }
+
+  const updated: Order = {
+    ...order,
+    ...updates,
+    status,
+    timeline
+  };
+  previewOrders[index] = updated;
+  return structuredClone(updated);
 }
 
 const previewApi = {
@@ -239,13 +301,12 @@ const previewApi = {
       demoCatalogue.suppliers.find(
         (item) => item.id === payload.supplierId
       ) ?? demoCatalogue.suppliers[0];
-    const pocketAmount = Math.min(total, previewPocket.available);
     const newOrder: Order = {
       id: `order_preview_${Date.now()}`,
       reference: `MF-${String(Date.now()).slice(-6)}`,
-      status: pocketAmount >= total ? "FUNDED" : "AWAITING_FUNDING",
+      status: "DRAFT",
       createdAt: new Date().toISOString(),
-      expectedAt: aheadFromNow(240),
+      expectedAt: null,
       supplierId: supplier?.id ?? payload.supplierId,
       supplierName: supplier?.name ?? "Approved supplier",
       deliveryLocation:
@@ -260,29 +321,33 @@ const previewApi = {
         total
       },
       funding: {
-        pocketAmount,
+        pocketAmount: 0,
+        settlementAmount: 0,
         topUpAmount: 0,
-        shortfall: Math.max(0, total - pocketAmount)
+        shortfall: total
       },
       timeline: [
         {
           id: crypto.randomUUID(),
-          status: "AWAITING_FUNDING",
-          label: "Order confirmed",
-          detail: "The approved catalogue price is recorded.",
+          status: "DRAFT",
+          label: "Order drafted",
+          detail: "The selected catalogue stock is ready for review.",
           occurredAt: new Date().toISOString(),
-          current: pocketAmount < total
+          current: true
+        },
+        {
+          id: crypto.randomUUID(),
+          status: "AWAITING_FUNDING",
+          label: "Invoice attached",
+          detail: "Submit to freeze the approved catalogue price.",
+          occurredAt: null
         },
         {
           id: crypto.randomUUID(),
           status: "FUNDED",
           label: "Funds reserved",
-          detail:
-            pocketAmount >= total
-              ? "Funds are reserved until delivery confirmation."
-              : "This step completes when the funding shortfall is cleared.",
-          occurredAt: pocketAmount >= total ? new Date().toISOString() : null,
-          current: pocketAmount >= total
+          detail: "This step completes when the exact order total is held.",
+          occurredAt: null
         },
         {
           id: crypto.randomUUID(),
@@ -309,12 +374,99 @@ const previewApi = {
       deliveryOtpAvailable: false,
       meta: demoMeta
     };
-    if (pocketAmount >= total) {
-      previewPocket.available -= total;
-      previewPocket.reserved += total;
-    }
     previewOrders = [newOrder, ...previewOrders];
     return structuredClone(newOrder);
+  },
+  submitOrder: async (orderId: string) => {
+    await wait(420);
+    return advancePreviewOrder(
+      orderId,
+      "DRAFT",
+      "AWAITING_FUNDING",
+      "Invoice attached",
+      "A simulated supplier invoice is attached and immutable."
+    );
+  },
+  fundOrder: async (orderId: string, payload: FundOrderPayload) => {
+    await wait(560);
+    const { order } = requirePreviewOrder(orderId);
+    const requested = payload.pocketAmount + payload.settlementAmount;
+    if (requested !== order.totals.total) {
+      throw new ApiError(
+        "Pocket and settlement amounts must equal the exact order total.",
+        422,
+        "funding_total_mismatch"
+      );
+    }
+    const usesPocket = payload.fundingSource === "pocket";
+    if (
+      (usesPocket && payload.settlementAmount !== 0) ||
+      (!usesPocket && payload.pocketAmount !== 0)
+    ) {
+      throw new ApiError(
+        "The selected source must fund the full order.",
+        422,
+        "funding_source_mismatch"
+      );
+    }
+    if (usesPocket && payload.pocketAmount > previewPocket.available) {
+      throw new ApiError(
+        "Available restock-pocket funds are insufficient.",
+        409,
+        "insufficient_pocket_balance"
+      );
+    }
+    if (usesPocket) {
+      previewPocket.balance -= payload.pocketAmount;
+      previewPocket.available -= payload.pocketAmount;
+    }
+    return advancePreviewOrder(
+      orderId,
+      "AWAITING_FUNDING",
+      "FUNDED",
+      "Funds held",
+      "Exact order funds were moved into an internal simulated hold.",
+      {
+        funding: {
+          pocketAmount: payload.pocketAmount,
+          settlementAmount: payload.settlementAmount,
+          topUpAmount: 0,
+          shortfall: 0
+        }
+      }
+    );
+  },
+  dispatchOrder: async (orderId: string) => {
+    await wait(520);
+    return advancePreviewOrder(
+      orderId,
+      "FUNDED",
+      "DISPATCHED",
+      "Order dispatched",
+      "The simulated supplier facility marked the order dispatched.",
+      {
+        expectedAt: aheadFromNow(1_440),
+        deliveryOtpAvailable: true
+      }
+    );
+  },
+  getDemoDeliveryOtp: async (orderId: string): Promise<DemoOtpResponse> => {
+    await wait(300);
+    const { order } = requirePreviewOrder(orderId);
+    if (order.status !== "DISPATCHED") {
+      throw new ApiError(
+        "A demo OTP is available only for a dispatched order.",
+        409,
+        "delivery_otp_not_available"
+      );
+    }
+    return structuredClone({
+      orderId,
+      deliveryOtp: "482913",
+      expiresWhenOrderLeavesStatus: "DISPATCHED",
+      warning: "Demo-only code; no live SMS or delivery service is connected.",
+      meta: demoMeta
+    });
   },
   confirmDelivery: async (orderId: string, otp: string) => {
     await wait(620);
@@ -325,38 +477,24 @@ const previewApi = {
         "invalid_delivery_otp"
       );
     }
-    const index = previewOrders.findIndex((item) => item.id === orderId);
-    if (index < 0) {
-      throw new ApiError("Order not found.", 404, "order_not_found");
-    }
-    const order = previewOrders[index];
-    if (!order) {
-      throw new ApiError("Order not found.", 404, "order_not_found");
-    }
-    const updated: Order = {
-      ...order,
-      status: "VERIFIED",
-      deliveryOtpAvailable: false,
-      timeline: order.timeline.map((event) => ({
-        ...event,
-        occurredAt:
-          event.occurredAt ??
-          (event.status === "DELIVERED" || event.status === "VERIFIED"
-            ? new Date().toISOString()
-            : event.occurredAt),
-        current: event.status === "VERIFIED"
-      }))
-    };
-    previewOrders[index] = updated;
-    previewPocket.reserved = Math.max(
-      0,
-      previewPocket.reserved - updated.totals.total
+    return advancePreviewOrder(
+      orderId,
+      "DISPATCHED",
+      "DELIVERED",
+      "Delivery confirmed",
+      "Merchant confirmation matched the simulated delivery OTP.",
+      { deliveryOtpAvailable: false }
     );
-    previewPocket.balance = Math.max(
-      0,
-      previewPocket.balance - updated.totals.total
+  },
+  verifyOrder: async (orderId: string) => {
+    await wait(620);
+    return advancePreviewOrder(
+      orderId,
+      "DELIVERED",
+      "VERIFIED",
+      "Trade record verified",
+      "Invoice, settlement and delivery evidence are all present."
     );
-    return structuredClone(updated);
   },
   getPocket: () => preview(() => previewPocket),
   updatePocketSettings: async (payload: UpdatePocketSettingsPayload) => {
@@ -387,6 +525,84 @@ const previewApi = {
     return structuredClone(previewPocket);
   },
   getFinance: () => preview(() => previewFinance),
+  prepareTopUp: async (
+    orderId: string,
+    orderTotal: number
+  ): Promise<CreditOffer> => {
+    await wait(620);
+    const { order } = requirePreviewOrder(orderId);
+    if (order.status !== "AWAITING_FUNDING") {
+      throw new ApiError(
+        "A top-up offer can only be prepared for an order awaiting funding.",
+        409,
+        "order_not_awaiting_funding"
+      );
+    }
+    const principal = Math.min(
+      previewFinance.eligibility.limitAmount,
+      orderTotal
+    );
+    const pocketContribution = orderTotal - principal;
+    if (principal <= 0) {
+      throw new ApiError(
+        "The deterministic eligibility rules did not produce a top-up limit.",
+        409,
+        "merchant_not_eligible"
+      );
+    }
+    if (pocketContribution > previewPocket.available) {
+      throw new ApiError(
+        "The restock pocket cannot cover the required contribution.",
+        409,
+        "insufficient_pocket_balance"
+      );
+    }
+    const offerId = `offer_preview_${Date.now()}`;
+    const fee = Math.round(principal * 0.025);
+    const validUntil = aheadFromNow(2_880);
+    previewFinance = {
+      ...previewFinance,
+      eligibility: {
+        ...previewFinance.eligibility,
+        status: "OFFERED",
+        offerId,
+        proposedPrincipal: principal,
+        feeAmount: fee,
+        totalRepayment: principal + fee,
+        validUntil
+      }
+    };
+    return structuredClone({
+      id: offerId,
+      reference: `OFR-${String(Date.now()).slice(-8)}`,
+      facilityReference: null,
+      merchantId: apiRuntime.merchantId,
+      orderId,
+      supplierId: order.supplierId,
+      supplierName: order.supplierName,
+      status: "OFFERED",
+      principal,
+      fee,
+      totalRepayment: principal + fee,
+      outstanding: principal + fee,
+      receiptRepaymentPercentage: 8,
+      maximumTermDays: 30,
+      validUntil,
+      acceptedAt: null,
+      supplierPaidAt: null,
+      feeRatePercent: 2.5,
+      effectiveAnnualRatePercent: 30.42,
+      pricingBasis:
+        "Demo simple annualized rate from a 2.5% fixed fee over 30 days.",
+      lateTreatment:
+        "No automatic demo late fee; a past-due state requires human review.",
+      earlyRepaymentTreatment:
+        "Early repayment is permitted without a demo penalty.",
+      complaintRoute: "Demo route: MarketFlow support in ALAT Help.",
+      supplierPayment: null,
+      meta: demoMeta
+    });
+  },
   acceptOffer: async (offerId: string) => {
     await wait(720);
     if (previewFinance.eligibility.offerId !== offerId) {
@@ -400,7 +616,7 @@ const previewApi = {
         facilityReference: `MF-TOPUP-${String(Date.now()).slice(-5)}`
       }
     };
-    return structuredClone(previewFinance.eligibility);
+    return structuredClone(previewFinance);
   },
   declineOffer: async (offerId: string) => {
     await wait(480);
@@ -466,7 +682,12 @@ export const api = {
     ),
   getOrders: () =>
     select(
-      () => request<Order[]>(`/merchants/${MERCHANT_ID}/orders`),
+      async () => {
+        const response = await request<{ items: Order[] }>(
+          `/orders?merchantId=${encodeURIComponent(MERCHANT_ID)}`
+        );
+        return response.items;
+      },
       previewApi.getOrders
     ),
   getOrder: (orderId: string) =>
@@ -483,6 +704,40 @@ export const api = {
         }),
       () => previewApi.createOrder(payload)
     ),
+  submitOrder: (orderId: string) =>
+    select(
+      () =>
+        request<Order>(`/orders/${orderId}/submit`, {
+          method: "POST"
+        }),
+      () => previewApi.submitOrder(orderId)
+    ),
+  fundOrder: (orderId: string, payload: FundOrderPayload) =>
+    select(
+      () =>
+        request<Order>(`/orders/${orderId}/fund`, {
+          method: "POST",
+          body: payload
+        }),
+      () => previewApi.fundOrder(orderId, payload)
+    ),
+  dispatchOrder: (orderId: string) =>
+    select(
+      () =>
+        request<Order>(`/orders/${orderId}/dispatch`, {
+          method: "POST",
+          body: {}
+        }),
+      () => previewApi.dispatchOrder(orderId)
+    ),
+  getDemoDeliveryOtp: (orderId: string) =>
+    select(
+      () =>
+        request<DemoOtpResponse>(
+          `/orders/${orderId}/demo-delivery-otp`
+        ),
+      () => previewApi.getDemoDeliveryOtp(orderId)
+    ),
   confirmDelivery: (orderId: string, otp: string) =>
     select(
       () =>
@@ -491,6 +746,16 @@ export const api = {
           body: { otp }
         }),
       () => previewApi.confirmDelivery(orderId, otp)
+    ),
+  verifyOrder: (orderId: string) =>
+    select(
+      async () => {
+        await request<TradeRecord>(`/orders/${orderId}/verify`, {
+          method: "POST"
+        });
+        return request<Order>(`/orders/${orderId}`);
+      },
+      () => previewApi.verifyOrder(orderId)
     ),
   getPocket: () =>
     select(
@@ -501,7 +766,7 @@ export const api = {
     select(
       () =>
         request<Pocket>(`/merchants/${MERCHANT_ID}/pocket/settings`, {
-          method: "PATCH",
+          method: "PUT",
           body: payload
         }),
       () => previewApi.updatePocketSettings(payload)
@@ -520,36 +785,79 @@ export const api = {
       () => request<FinanceResponse>(`/merchants/${MERCHANT_ID}/finance`),
       previewApi.getFinance
     ),
+  prepareTopUp: (orderId: string, orderTotal: number) =>
+    select(
+      async () => {
+        const finance = await request<FinanceResponse>(
+          `/merchants/${MERCHANT_ID}/finance`
+        );
+        const principal = Math.min(
+          finance.eligibility.limitAmount,
+          orderTotal
+        );
+        if (
+          finance.eligibility.status !== "ELIGIBLE" ||
+          principal <= 0
+        ) {
+          throw new ApiError(
+            "This merchant does not currently meet the disclosed top-up rules.",
+            409,
+            "merchant_not_eligible"
+          );
+        }
+        return request<CreditOffer>(
+          `/orders/${orderId}/credit-offers`,
+          {
+            method: "POST",
+            body: {
+              requestedPrincipal: principal,
+              pocketContribution: orderTotal - principal
+            }
+          }
+        );
+      },
+      () => previewApi.prepareTopUp(orderId, orderTotal)
+    ),
   acceptOffer: (offerId: string) =>
     select(
-      () =>
-        request<FinanceResponse["eligibility"]>(`/offers/${offerId}/accept`, {
+      async () => {
+        await request<CreditOffer>(`/credit-offers/${offerId}/accept`, {
           method: "POST",
-          body: { merchantId: MERCHANT_ID }
-        }),
+          body: {
+            acceptTerms: true,
+            authorizationReference: `DEMO-MANDATE-${crypto.randomUUID()}`
+          }
+        });
+        return request<FinanceResponse>(
+          `/merchants/${MERCHANT_ID}/finance`
+        );
+      },
       () => previewApi.acceptOffer(offerId)
     ),
   declineOffer: (offerId: string) =>
     select(
       () =>
-        request<FinanceResponse["eligibility"]>(`/offers/${offerId}/decline`, {
-          method: "POST",
-          body: { merchantId: MERCHANT_ID }
-        }),
+        request<FinanceResponse["eligibility"]>(
+          `/offers/${offerId}/decline`,
+          {
+            method: "POST",
+            body: { merchantId: MERCHANT_ID }
+          }
+        ),
       () => previewApi.declineOffer(offerId)
     ),
   getOperations: () =>
     select(
-      () => request<OperationsDashboard>("/operations/dashboard"),
+      () => request<OperationsDashboard>("/operations/summary"),
       previewApi.getOperations
     ),
   resolveAlert: (alertId: string) =>
     select(
       () =>
-        request<OperationsDashboard>(`/operations/alerts/${alertId}/resolve`, {
-          method: "POST"
-        }),
+        request<OperationsDashboard>(
+          `/operations/alerts/${alertId}/resolve`,
+          { method: "POST" }
+        ),
       () => previewApi.resolveAlert(alertId)
     )
 };
-

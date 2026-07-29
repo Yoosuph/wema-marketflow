@@ -25,7 +25,7 @@ from app.models import (
 )
 
 
-DEMO_MERCHANT_ID = "merchant_demo_001"
+DEMO_MERCHANT_ID = "mer_amara"
 DEMO_SUPPLIER_ID = "sup_scidar_sandbox"
 
 

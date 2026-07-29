@@ -23,9 +23,9 @@ export const demoMeta = {
 };
 
 export const demoProfile: MerchantProfile = {
-  id: "merchant_demo_001",
-  firstName: "Kemi",
-  businessName: "Kemi Community Medicines",
+  id: "mer_amara",
+  firstName: "Amara",
+  businessName: "Amara Community Medicines Demo",
   businessType: "PPMV",
   marketName: "Abeokuta Health Retail Cluster",
   stallLabel: "Licensed PPMV outlet 18",
@@ -77,6 +77,7 @@ const activeOrder: Order = {
   },
   funding: {
     pocketAmount: 58_000,
+    settlementAmount: 0,
     topUpAmount: 5_800,
     shortfall: 0
   },
@@ -137,6 +138,7 @@ const completedOrder: Order = {
   },
   funding: {
     pocketAmount: 49_000,
+    settlementAmount: 0,
     topUpAmount: 0,
     shortfall: 0
   },
@@ -406,6 +408,8 @@ export const demoCatalogue: CatalogueResponse = {
     }
   ],
   updatedAt: ago(12),
+  scopeNotice:
+    "Fictional PPMV/community-pharmacy catalogue: approved generic/OTC stock only; no patient or prescription data.",
   meta: demoMeta
 };
 
@@ -442,6 +446,12 @@ export const demoFinance: FinanceResponse = {
     totalRepayment: 15_900,
     receiptRepaymentPercentage: 8,
     maximumTermDays: 42,
+    feeRatePercent: 6,
+    effectiveAnnualRatePercent: 67.2,
+    pricingBasis: "Fixed demo fee on supplier-paid principal",
+    lateTreatment: "No compounding interest in the demonstration.",
+    earlyRepaymentTreatment: "No early repayment penalty.",
+    complaintRoute: "Wema MarketFlow demo support desk",
     validUntil: ahead(4_320),
     completedCycles: 8,
     requiredCycles: 6,

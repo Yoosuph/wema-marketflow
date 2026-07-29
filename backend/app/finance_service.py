@@ -127,6 +127,7 @@ async def evaluate_eligibility(
     invoice_order: Order | None = None,
 ) -> EligibilityDecision:
     merchant = await require_merchant(session, merchant_id)
+    merchant_id = merchant.id
     order = invoice_order or await _latest_invoice_order(session, merchant_id)
     completed_cycles, verified_inflows_kobo, invoice_kobo = (
         await _eligibility_metrics(session, merchant_id, order)
@@ -238,6 +239,7 @@ async def evaluate_eligibility(
         ),
         fee_rate_percent=2.5,
         effective_annual_rate_percent=round(2.5 * 365 / 30, 2),
+        effective_annual_rate="30.42% simple annualized",
         pricing_basis=(
             "Demo simple annualized rate from a 2.5% fixed fee over 30 days; "
             "not a live Wema quote."
@@ -444,7 +446,7 @@ async def accept_credit_offer(
         )
     )
     if order.pocket_amount_kobo > 0:
-        merchant.pocket.balance_kobo -= order.pocket_amount_kobo
+        merchant.pocket.reserved_kobo += order.pocket_amount_kobo
         session.add(
             make_balanced_event(
                 reference=f"LED-{order.reference}-POCKET",
@@ -998,6 +1000,7 @@ async def repayment_rows(
     session: AsyncSession,
     merchant_id: str,
 ) -> list[RepaymentRead]:
+    merchant_id = (await require_merchant(session, merchant_id)).id
     receipts = (
         (
             await session.execute(

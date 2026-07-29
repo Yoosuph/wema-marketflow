@@ -9,8 +9,10 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
 node_modules/
 dist/
 .vite/
 coverage/
-

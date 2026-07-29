@@ -56,21 +56,34 @@ export function OverviewView() {
         <div>
           <ShieldCheck size={18} aria-hidden="true" />
           <span>
-            {profile?.businessType === "COMMUNITY_PHARMACY"
+            {profile?.businessType
+              .toLowerCase()
+              .includes("community pharmacy")
               ? "Community pharmacy"
               : "Licensed PPMV"}
           </span>
-          <strong>{profile?.licenceReferenceMasked ?? "Licence loading"}</strong>
+          <strong>
+            {profile?.licenceReferenceMasked ??
+              profile?.stallLabel ??
+              "Simulated outlet record"}
+          </strong>
         </div>
         <div>
           <StatusBadge
             label={
-              profile?.licenceStatus === "verified"
-                ? "Licence verified"
-                : "Licence review"
+              profile?.licenceStatus
+                ? profile.licenceStatus === "verified"
+                  ? "Licence verified"
+                  : "Licence review"
+                : profile?.kycStatus === "verified"
+                  ? "KYC verified"
+                  : "KYC review"
             }
             tone={
-              profile?.licenceStatus === "verified" ? "success" : "warning"
+              profile?.licenceStatus === "verified" ||
+              (!profile?.licenceStatus && profile?.kycStatus === "verified")
+                ? "success"
+                : "warning"
             }
           />
           <SimulationTag
@@ -205,7 +218,11 @@ export function OverviewView() {
                 </div>
                 <div>
                   <span>Expected</span>
-                  <strong>{formatRelative(data.activeOrder.expectedAt!)}</strong>
+                  <strong>
+                    {data.activeOrder.expectedAt
+                      ? formatRelative(data.activeOrder.expectedAt)
+                      : "Pending dispatch"}
+                  </strong>
                 </div>
               </div>
               <div className="order-next-step">
@@ -333,4 +350,3 @@ export function OverviewView() {
     </div>
   );
 }
-

@@ -227,6 +227,9 @@ def credit_offer_to_read(
         effective_annual_rate_percent=round(
             2.5 * 365 / offer.maximum_term_days, 2
         ),
+        effective_annual_rate=(
+            f"{2.5 * 365 / offer.maximum_term_days:.2f}% simple annualized"
+        ),
         pricing_basis=(
             "Demo simple annualized rate from a 2.5% fixed fee over the "
             "maximum term; not a live Wema quote."

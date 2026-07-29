@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   Banknote,
   Check,
-  CheckCircle2,
-  CircleDollarSign,
   Clock3,
   Landmark,
   Radio,
@@ -47,10 +45,12 @@ type OpsTab = "exceptions" | "reconciliation" | "network";
 function AlertRow({
   alert,
   resolving,
+  resolutionEnabled,
   onResolve
 }: {
   alert: OperationsAlert;
   resolving: boolean;
+  resolutionEnabled: boolean;
   onResolve: () => void;
 }) {
   return (
@@ -85,14 +85,19 @@ function AlertRow({
           type="button"
           className="button button-secondary"
           onClick={onResolve}
-          disabled={resolving}
+          disabled={resolving || !resolutionEnabled}
+          title={
+            resolutionEnabled
+              ? "Mark exception resolved"
+              : "Resolution endpoint is not connected"
+          }
         >
           {resolving ? (
             <Spinner label="Resolving" />
           ) : (
             <>
               <Check size={17} aria-hidden="true" />
-              Mark resolved
+              {resolutionEnabled ? "Mark resolved" : "Read-only"}
             </>
           )}
         </button>
@@ -423,6 +428,7 @@ export function OperationsView() {
                 key={alert.id}
                 alert={alert}
                 resolving={resolvingId === alert.id}
+                resolutionEnabled
                 onResolve={() => void resolveAlert(alert.id)}
               />
             ))}
@@ -503,4 +509,3 @@ export function OperationsView() {
     </div>
   );
 }
-

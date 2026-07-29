@@ -656,6 +656,70 @@ async def post_accept_credit_offer(
 
 
 @router.post(
+    "/offers/{offer_id}/accept",
+    response_model=EligibilityDecision,
+    tags=["finance"],
+)
+async def post_frontend_accept_offer(
+    offer_id: str,
+    payload: FrontendOfferActionRequest,
+    session: SessionDep,
+    idempotency_key: IdempotencyHeader,
+) -> EligibilityDecision:
+    async def operation() -> EligibilityDecision:
+        offer = await require_offer(session, offer_id)
+        merchant = await require_merchant(session, payload.merchant_id)
+        if offer.merchant_id != merchant.id:
+            raise DomainConflict(
+                "OFFER_MERCHANT_MISMATCH",
+                "The offer does not belong to this demo merchant.",
+            )
+        await accept_credit_offer(session, offer_id)
+        return await evaluate_eligibility(session, merchant.id)
+
+    return await _idempotent(
+        session,
+        scope=f"frontend-offer:{offer_id}:accept",
+        key=idempotency_key,
+        payload=payload,
+        response_type=EligibilityDecision,
+        operation=operation,
+    )
+
+
+@router.post(
+    "/offers/{offer_id}/decline",
+    response_model=EligibilityDecision,
+    tags=["finance"],
+)
+async def post_frontend_decline_offer(
+    offer_id: str,
+    payload: FrontendOfferActionRequest,
+    session: SessionDep,
+    idempotency_key: IdempotencyHeader,
+) -> EligibilityDecision:
+    async def operation() -> EligibilityDecision:
+        offer = await require_offer(session, offer_id)
+        merchant = await require_merchant(session, payload.merchant_id)
+        if offer.merchant_id != merchant.id:
+            raise DomainConflict(
+                "OFFER_MERCHANT_MISMATCH",
+                "The offer does not belong to this demo merchant.",
+            )
+        await decline_credit_offer(session, offer_id)
+        return await evaluate_eligibility(session, merchant.id)
+
+    return await _idempotent(
+        session,
+        scope=f"frontend-offer:{offer_id}:decline",
+        key=idempotency_key,
+        payload=payload,
+        response_type=EligibilityDecision,
+        operation=operation,
+    )
+
+
+@router.post(
     "/receipts",
     response_model=ReceiptRead,
     status_code=status.HTTP_201_CREATED,
@@ -726,6 +790,54 @@ async def get_operations_summary(
     return await operations_response(session)
 
 
+@router.get(
+    "/operations/dashboard",
+    response_model=OperationsDashboard,
+    tags=["operations"],
+)
+async def get_operations_dashboard_alias(
+    session: SessionDep,
+) -> OperationsDashboard:
+    return await operations_response(session)
+
+
+@router.post(
+    "/operations/alerts/{alert_id}/resolve",
+    response_model=OperationsDashboard,
+    tags=["operations"],
+)
+async def post_resolve_alert(
+    alert_id: str,
+    session: SessionDep,
+    idempotency_key: IdempotencyHeader,
+) -> OperationsDashboard:
+    async def operation() -> OperationsDashboard:
+        alert = (
+            await session.execute(
+                select(OperationsAlert).where(OperationsAlert.id == alert_id)
+            )
+        ).scalar_one_or_none()
+        if alert is None:
+            raise DomainNotFound(
+                "OPERATIONS_ALERT_NOT_FOUND",
+                f"Operations alert {alert_id!r} was not found.",
+            )
+        alert.status = "resolved"
+        alert.owner = "Current demo operator"
+        await session.flush()
+        return await operations_response(session)
+
+    payload = {"alertId": alert_id, "target": "resolved"}
+    return await _idempotent(
+        session,
+        scope=f"operations-alert:{alert_id}:resolve",
+        key=idempotency_key,
+        payload=payload,
+        response_type=OperationsDashboard,
+        operation=operation,
+    )
+
+
 @router.post(
     "/demo/reset",
     response_model=DemoResetResponse,
@@ -741,7 +853,7 @@ async def post_demo_reset(request: Request) -> DemoResetResponse:
     await database.reset()
     return DemoResetResponse(
         status="reset",
-        merchant_id="merchant_demo_001",
+        merchant_id="mer_amara",
         message="Fictional demo data was restored to its seeded state.",
         meta=demo_meta("marketflow_demo_seed"),
     )

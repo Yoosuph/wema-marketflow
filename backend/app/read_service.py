@@ -85,7 +85,7 @@ async def orders_response(
     session: AsyncSession,
     merchant_id: str,
 ) -> OrderListResponse:
-    await require_merchant(session, merchant_id)
+    merchant_id = (await require_merchant(session, merchant_id)).id
     orders = (
         (
             await session.execute(
@@ -110,6 +110,7 @@ async def recent_transactions(
     *,
     limit: int = 20,
 ) -> list:
+    merchant_id = (await require_merchant(session, merchant_id)).id
     events = (
         (
             await session.execute(
@@ -146,6 +147,7 @@ async def overview_response(
     merchant_id: str,
 ) -> OverviewResponse:
     merchant = await require_merchant(session, merchant_id)
+    merchant_id = merchant.id
     active_order = (
         await session.execute(
             select(Order)

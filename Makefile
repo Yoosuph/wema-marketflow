@@ -15,9 +15,8 @@ frontend-dev:
 	cd frontend && pnpm dev
 
 test:
-	cd backend && python -m pytest -q
+	cd backend && python -u tests/run.py
 	cd frontend && pnpm typecheck
 
 build:
 	cd frontend && pnpm build
-
