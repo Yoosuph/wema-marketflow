@@ -25,7 +25,7 @@ from app.models import (
 )
 
 
-DEMO_MERCHANT_ID = "mer_amara"
+DEMO_MERCHANT_ID = "merchant_demo_001"
 DEMO_SUPPLIER_ID = "sup_scidar_sandbox"
 
 
@@ -62,12 +62,12 @@ async def seed_database(session: AsyncSession) -> None:
         kyc_status="verified",
         language="English",
         last_login_at=now - timedelta(minutes=18),
-        settlement_balance_kobo=_kobo(222_250),
+        settlement_balance_kobo=_kobo(366_650),
         created_at=now - timedelta(days=150),
     )
     pocket = RestockPocket(
         merchant=merchant,
-        balance_kobo=_kobo(48_750),
+        balance_kobo=_kobo(62_750),
         reserved_kobo=0,
         protected_minimum_kobo=_kobo(25_000),
         auto_reserve_enabled=True,
@@ -190,6 +190,39 @@ async def seed_database(session: AsyncSession) -> None:
             _verified_order(
                 merchant=merchant,
                 supplier=supplier,
+                item=catalogue[2],
+                order_id="ord_verified_00a",
+                reference="MF-240598",
+                quantity=10,
+                delivery_fee_naira=3_000,
+                savings_naira=0,
+                created_at=now - timedelta(days=82),
+            ),
+            _verified_order(
+                merchant=merchant,
+                supplier=supplier,
+                item=catalogue[3],
+                order_id="ord_verified_00b",
+                reference="MF-240599",
+                quantity=5,
+                delivery_fee_naira=3_000,
+                savings_naira=0,
+                created_at=now - timedelta(days=70),
+            ),
+            _verified_order(
+                merchant=merchant,
+                supplier=supplier,
+                item=catalogue[0],
+                order_id="ord_verified_00c",
+                reference="MF-240600",
+                quantity=8,
+                delivery_fee_naira=3_000,
+                savings_naira=0,
+                created_at=now - timedelta(days=60),
+            ),
+            _verified_order(
+                merchant=merchant,
+                supplier=supplier,
                 item=catalogue[0],
                 order_id="ord_verified_01",
                 reference="MF-240601",
@@ -230,6 +263,9 @@ async def seed_database(session: AsyncSession) -> None:
     )
 
     receipt_specs = [
+        ("rcpt_seed_00a", "CORE-DEMO-0098", 80_000, 4_000, 88),
+        ("rcpt_seed_00b", "CORE-DEMO-0099", 110_000, 5_500, 76),
+        ("rcpt_seed_00c", "CORE-DEMO-0100", 90_000, 4_500, 64),
         ("rcpt_seed_01", "CORE-DEMO-0001", 120_000, 6_000, 48),
         ("rcpt_seed_02", "CORE-DEMO-0002", 95_000, 4_750, 29),
         ("rcpt_seed_03", "CORE-DEMO-0003", 160_000, 8_000, 4),
@@ -247,6 +283,8 @@ async def seed_database(session: AsyncSession) -> None:
             business_purpose=True,
             gross_amount_kobo=_kobo(gross),
             repayment_amount_kobo=0,
+            repayment_principal_kobo=0,
+            repayment_fee_kobo=0,
             reserve_amount_kobo=_kobo(reserved),
             net_settlement_amount_kobo=_kobo(gross - reserved),
             status=ReceiptStatus.POSTED.value,
@@ -305,23 +343,40 @@ async def seed_database(session: AsyncSession) -> None:
             credit_account="restock_pocket_liability",
         )
     )
-    for order in merchant.orders[:3]:
-        ledger_events.append(
-            make_balanced_event(
-                reference=f"LED-{order.reference}-PAY",
-                merchant_id=merchant.id,
-                entity_type="order",
-                entity_id=order.id,
-                event_type=LedgerType.ORDER_PAYMENT.value,
-                customer_direction="debit",
-                amount_kobo=order.total_kobo,
-                description=f"Supplier payment for {order.reference}",
-                channel="simulated_nip",
-                status="posted",
-                occurred_at=order.created_at + timedelta(hours=2),
-                debit_account="merchant_settlement_liability",
-                credit_account="simulated_supplier_payable",
-            )
+    for order in merchant.orders[:6]:
+        ledger_events.extend(
+            [
+                make_balanced_event(
+                    reference=f"LED-{order.reference}-HOLD",
+                    merchant_id=merchant.id,
+                    entity_type="order",
+                    entity_id=order.id,
+                    event_type=LedgerType.ADJUSTMENT.value,
+                    customer_direction="debit",
+                    amount_kobo=order.total_kobo,
+                    description=f"Exact funds held for {order.reference}",
+                    channel="marketflow_internal_hold",
+                    status="posted",
+                    occurred_at=order.created_at + timedelta(hours=2),
+                    debit_account="merchant_settlement_liability",
+                    credit_account="order_funding_hold_liability",
+                ),
+                make_balanced_event(
+                    reference=f"LED-{order.reference}-SETTLE",
+                    merchant_id=merchant.id,
+                    entity_type="order",
+                    entity_id=order.id,
+                    event_type=LedgerType.ORDER_PAYMENT.value,
+                    customer_direction="debit",
+                    amount_kobo=order.total_kobo,
+                    description=f"Supplier settlement for {order.reference}",
+                    channel="simulated_nip",
+                    status="posted",
+                    occurred_at=order.created_at + timedelta(hours=40),
+                    debit_account="order_funding_hold_liability",
+                    credit_account="simulated_supplier_payable",
+                ),
+            ]
         )
 
     agents = [
@@ -411,10 +466,12 @@ def _verified_order(
         delivery_fee_kobo=_kobo(delivery_fee_naira),
         group_savings_kobo=_kobo(savings_naira),
         total_kobo=total_kobo,
-        pocket_amount_kobo=total_kobo,
+        pocket_amount_kobo=0,
+        settlement_amount_kobo=total_kobo,
         top_up_amount_kobo=0,
         funded_amount_kobo=total_kobo,
-        funding_source="pocket",
+        funding_source="settlement_balance",
+        funding_hold_reference=f"HOLD-DEMO-{reference}",
         invoice_reference=f"INV-{reference}",
         settlement_reference=f"NIP-DEMO-{reference}",
         dispatch_reference=f"DSP-DEMO-{reference}",
@@ -447,7 +504,7 @@ def _verified_order(
     labels = {
         OrderStatus.DRAFT: "Order created",
         OrderStatus.AWAITING_FUNDING: "Invoice attached",
-        OrderStatus.FUNDED: "Supplier paid",
+        OrderStatus.FUNDED: "Funds held",
         OrderStatus.DISPATCHED: "Order dispatched",
         OrderStatus.DELIVERED: "Delivery confirmed",
         OrderStatus.VERIFIED: "Trade record verified",
@@ -495,6 +552,7 @@ def _awaiting_order(
         group_savings_kobo=group_savings_kobo,
         total_kobo=subtotal_kobo + delivery_fee_kobo - group_savings_kobo,
         pocket_amount_kobo=0,
+        settlement_amount_kobo=0,
         top_up_amount_kobo=0,
         funded_amount_kobo=0,
         invoice_reference="INV-MF-240604",

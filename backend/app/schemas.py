@@ -20,6 +20,7 @@ NonBlank = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=240),
 ]
+Money = int | float
 IdempotencyKey = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=8, max_length=120),
@@ -48,6 +49,8 @@ class ErrorDetail(ApiModel):
 
 
 class ErrorResponse(ApiModel):
+    code: str
+    message: str
     detail: ErrorDetail
 
 
@@ -75,10 +78,10 @@ class MerchantProfile(ApiModel):
 
 
 class MoneyBreakdown(ApiModel):
-    subtotal: int
-    delivery_fee: int
-    group_savings: int
-    total: int
+    subtotal: Money
+    delivery_fee: Money
+    group_savings: Money
+    total: Money
 
 
 class OrderLineRead(ApiModel):
@@ -87,8 +90,8 @@ class OrderLineRead(ApiModel):
     name: str
     pack_size: str
     quantity: int
-    unit_price: int
-    line_total: int
+    unit_price: Money
+    line_total: Money
 
 
 class TimelineEvent(ApiModel):
@@ -101,9 +104,10 @@ class TimelineEvent(ApiModel):
 
 
 class OrderFunding(ApiModel):
-    pocket_amount: int
-    top_up_amount: int
-    shortfall: int
+    pocket_amount: Money
+    settlement_amount: Money
+    top_up_amount: Money
+    shortfall: Money
 
 
 class OrderRead(ApiModel):
@@ -134,7 +138,7 @@ class CreateOrderLine(ApiModel):
 
 
 class CreateOrderRequest(ApiModel):
-    merchant_id: str = "mer_amara"
+    merchant_id: str = "merchant_demo_001"
     supplier_id: str
     items: list[CreateOrderLine] = Field(min_length=1, max_length=20)
     fulfillment_method: Literal["market_pickup", "cluster_delivery"]
@@ -184,6 +188,13 @@ class DemoOtpResponse(ApiModel):
     meta: DemoMetadata
 
 
+class DemoResetResponse(ApiModel):
+    status: Literal["reset"]
+    merchant_id: str
+    message: str
+    meta: DemoMetadata
+
+
 class TradeRecordRead(ApiModel):
     id: str
     order_id: str
@@ -205,8 +216,8 @@ class CatalogueItemRead(ApiModel):
     name: str
     category: str
     pack_size: str
-    unit_price: int
-    previous_price: int | None
+    unit_price: Money
+    previous_price: Money | None
     minimum_quantity: int
     maximum_quantity: int
     stock_status: Literal["in_stock", "low_stock", "out_of_stock"]
@@ -219,7 +230,7 @@ class SupplierSummary(ApiModel):
     id: str
     name: str
     fulfillment_label: str
-    minimum_order: int
+    minimum_order: Money
 
 
 class CatalogueResponse(ApiModel):
@@ -248,10 +259,10 @@ class PocketGoal(ApiModel):
 
 
 class PocketRead(ApiModel):
-    balance: int
-    reserved: int
-    available: int
-    protected_minimum: int
+    balance: Money
+    reserved: Money
+    available: Money
+    protected_minimum: Money
     deposit_alias: str
     auto_reserve: AutoReserveSettings
     goal: PocketGoal
@@ -287,11 +298,11 @@ class PocketSimulationRequest(ApiModel):
 class PocketSimulationResponse(ApiModel):
     qualifying: bool
     receipt_amount: int
-    projected_repayment: int
-    projected_reserve: int
-    protected_minimum: int
-    projected_settlement_balance: int
-    projected_pocket_balance: int
+    projected_repayment: Money
+    projected_reserve: Money
+    protected_minimum: Money
+    projected_settlement_balance: Money
+    projected_pocket_balance: Money
     explanation: list[str]
     meta: DemoMetadata
 
@@ -314,7 +325,7 @@ class TransactionRead(ApiModel):
         "ADJUSTMENT",
     ]
     direction: Literal["credit", "debit"]
-    amount: int
+    amount: Money
     description: str
     channel: str
     status: Literal["posted", "pending", "reversed"]
@@ -325,9 +336,9 @@ class RepaymentRead(ApiModel):
     id: str
     reference: str
     facility_reference: str
-    amount: int
-    principal_amount: int
-    fee_amount: int
+    amount: Money
+    principal_amount: Money
+    fee_amount: Money
     source: str
     status: Literal["posted", "pending", "failed"]
     occurred_at: datetime
@@ -350,12 +361,18 @@ class EligibilityDecision(ApiModel):
     status: CreditStatus
     offer_id: str | None
     facility_reference: str | None
-    limit_amount: int
-    proposed_principal: int
-    fee_amount: int
-    total_repayment: int
+    limit_amount: Money
+    proposed_principal: Money
+    fee_amount: Money
+    total_repayment: Money
     receipt_repayment_percentage: int
     maximum_term_days: int
+    fee_rate_percent: float
+    effective_annual_rate_percent: float
+    pricing_basis: str
+    late_treatment: str
+    early_repayment_treatment: str
+    complaint_route: str
     valid_until: datetime | None
     completed_cycles: int
     required_cycles: int
@@ -387,15 +404,21 @@ class CreditOfferRead(ApiModel):
     supplier_id: str
     supplier_name: str
     status: CreditStatus
-    principal: int
-    fee: int
-    total_repayment: int
-    outstanding: int
+    principal: Money
+    fee: Money
+    total_repayment: Money
+    outstanding: Money
     receipt_repayment_percentage: int
     maximum_term_days: int
     valid_until: datetime
     accepted_at: datetime | None
     supplier_paid_at: datetime | None
+    fee_rate_percent: float
+    effective_annual_rate_percent: float
+    pricing_basis: str
+    late_treatment: str
+    early_repayment_treatment: str
+    complaint_route: str
     supplier_payment: DemoMetadata | None
     meta: DemoMetadata
 
@@ -405,8 +428,12 @@ class AcceptCreditOfferRequest(ApiModel):
     authorization_reference: NonBlank
 
 
+class FrontendOfferActionRequest(ApiModel):
+    merchant_id: str = "merchant_demo_001"
+
+
 class CreateReceiptRequest(ApiModel):
-    merchant_id: str = "mer_amara"
+    merchant_id: str = "merchant_demo_001"
     external_reference: NonBlank
     amount: int = Field(gt=0, le=5_000_000)
     source: ReceiptSource
@@ -414,9 +441,9 @@ class CreateReceiptRequest(ApiModel):
 
 
 class ReceiptAllocationRead(ApiModel):
-    repayment: int
-    reserve: int
-    settlement_net: int
+    repayment: Money
+    reserve: Money
+    settlement_net: Money
 
 
 class ReceiptRead(ApiModel):
@@ -424,7 +451,7 @@ class ReceiptRead(ApiModel):
     reference: str
     merchant_id: str
     external_reference: str
-    amount: int
+    amount: Money
     source: ReceiptSource
     business_purpose: bool
     qualifying: bool
@@ -442,24 +469,24 @@ class ReverseReceiptRequest(ApiModel):
 
 
 class OverviewPocket(ApiModel):
-    balance: int
-    reserved: int
-    available: int
-    target_amount: int
+    balance: Money
+    reserved: Money
+    available: Money
+    target_amount: Money
     target_label: str
 
 
 class OverviewEligibility(ApiModel):
     status: Literal["NOT_ELIGIBLE", "ELIGIBLE", "OFFERED", "ACTIVE"]
-    available_amount: int
+    available_amount: Money
     completed_cycles: int
     required_cycles: int
 
 
 class MonthlyStats(ApiModel):
-    total_deposited: int
-    restock_spend: int
-    group_savings: int
+    total_deposited: Money
+    restock_spend: Money
+    group_savings: Money
     completed_orders: int
 
 
@@ -489,7 +516,7 @@ class AgentHealth(ApiModel):
     location: str
     status: Literal["online", "degraded", "offline"]
     last_seen_at: datetime
-    cash_in_today: int
+    cash_in_today: Money
     unresolved_count: int
 
 
@@ -508,7 +535,7 @@ class ReconciliationRow(ApiModel):
     type: Literal[
         "cash_in", "supplier_settlement", "repayment", "reversal"
     ]
-    amount: int
+    amount: Money
     ledger_state: str
     external_state: str
     status: Literal["matched", "pending", "exception"]
@@ -522,7 +549,7 @@ class MarketSummary(ApiModel):
 
 class OperationsMetrics(ApiModel):
     active_merchants: int
-    cash_in_today: int
+    cash_in_today: Money
     orders_in_flight: int
     fulfillment_rate: float
     exceptions_open: int

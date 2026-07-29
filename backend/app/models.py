@@ -60,7 +60,7 @@ class RestockPocket(Base):
     reserved_kobo: Mapped[int] = mapped_column(Integer, default=0)
     protected_minimum_kobo: Mapped[int] = mapped_column(Integer, default=0)
     auto_reserve_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    reserve_percentage: Mapped[int] = mapped_column(Integer, default=10)
+    reserve_percentage: Mapped[int] = mapped_column(Integer, default=5)
     daily_cap_kobo: Mapped[int] = mapped_column(Integer, default=10_000_00)
     goal_label: Mapped[str] = mapped_column(String(120))
     goal_target_kobo: Mapped[int] = mapped_column(Integer)
@@ -132,9 +132,13 @@ class Order(Base):
     group_savings_kobo: Mapped[int] = mapped_column(Integer, default=0)
     total_kobo: Mapped[int] = mapped_column(Integer)
     pocket_amount_kobo: Mapped[int] = mapped_column(Integer, default=0)
+    settlement_amount_kobo: Mapped[int] = mapped_column(Integer, default=0)
     top_up_amount_kobo: Mapped[int] = mapped_column(Integer, default=0)
     funded_amount_kobo: Mapped[int] = mapped_column(Integer, default=0)
     funding_source: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    funding_hold_reference: Mapped[str | None] = mapped_column(
+        String(80), nullable=True
+    )
     invoice_reference: Mapped[str | None] = mapped_column(
         String(80), nullable=True
     )
@@ -238,6 +242,8 @@ class CreditOffer(Base):
     fee_kobo: Mapped[int] = mapped_column(Integer)
     total_repayment_kobo: Mapped[int] = mapped_column(Integer)
     outstanding_kobo: Mapped[int] = mapped_column(Integer)
+    principal_outstanding_kobo: Mapped[int] = mapped_column(Integer)
+    fee_outstanding_kobo: Mapped[int] = mapped_column(Integer)
     receipt_repayment_percentage: Mapped[int] = mapped_column(Integer)
     maximum_term_days: Mapped[int] = mapped_column(Integer)
     offered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -272,6 +278,8 @@ class Receipt(Base):
     business_purpose: Mapped[bool] = mapped_column(Boolean)
     gross_amount_kobo: Mapped[int] = mapped_column(Integer)
     repayment_amount_kobo: Mapped[int] = mapped_column(Integer, default=0)
+    repayment_principal_kobo: Mapped[int] = mapped_column(Integer, default=0)
+    repayment_fee_kobo: Mapped[int] = mapped_column(Integer, default=0)
     reserve_amount_kobo: Mapped[int] = mapped_column(Integer, default=0)
     net_settlement_amount_kobo: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(32))

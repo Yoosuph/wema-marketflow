@@ -63,6 +63,20 @@ class DomainConflict(Exception):
         self.message = message
 
 
+class DomainNotFound(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class DomainValidation(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 ORDER_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.DRAFT: frozenset({OrderStatus.AWAITING_FUNDING}),
     OrderStatus.AWAITING_FUNDING: frozenset(

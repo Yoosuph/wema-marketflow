@@ -39,6 +39,12 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def demo_meta(source: str | None = None) -> DemoMetadata:
     return DemoMetadata(generated_at=now_utc(), source=source)
 
@@ -102,13 +108,15 @@ def item_to_read(item: CatalogItem) -> CatalogueItemRead:
 
 
 def order_to_read(order: Order) -> OrderRead:
-    events = sorted(order.events, key=lambda event: event.occurred_at)
+    events = sorted(order.events, key=lambda event: as_utc(event.occurred_at))
     return OrderRead(
         id=order.id,
         reference=order.reference,
         status=OrderStatus(order.status),
-        created_at=order.created_at,
-        expected_at=order.expected_at,
+        created_at=as_utc(order.created_at),
+        expected_at=(
+            as_utc(order.expected_at) if order.expected_at is not None else None
+        ),
         supplier_id=order.supplier_id,
         supplier_name=order.supplier.name,
         delivery_location=order.delivery_location,
@@ -132,6 +140,7 @@ def order_to_read(order: Order) -> OrderRead:
         ),
         funding=OrderFunding(
             pocket_amount=naira(order.pocket_amount_kobo),
+            settlement_amount=naira(order.settlement_amount_kobo),
             top_up_amount=naira(order.top_up_amount_kobo),
             shortfall=naira(max(order.total_kobo - order.funded_amount_kobo, 0)),
         ),
@@ -141,7 +150,7 @@ def order_to_read(order: Order) -> OrderRead:
                 status=OrderStatus(event.status),
                 label=event.label,
                 detail=event.detail,
-                occurred_at=event.occurred_at,
+                occurred_at=as_utc(event.occurred_at),
                 current=event.status == order.status,
             )
             for event in events
@@ -214,6 +223,25 @@ def credit_offer_to_read(
         valid_until=offer.valid_until,
         accepted_at=offer.accepted_at,
         supplier_paid_at=offer.supplier_paid_at,
+        fee_rate_percent=2.5,
+        effective_annual_rate_percent=round(
+            2.5 * 365 / offer.maximum_term_days, 2
+        ),
+        pricing_basis=(
+            "Demo simple annualized rate from a 2.5% fixed fee over the "
+            "maximum term; not a live Wema quote."
+        ),
+        late_treatment=(
+            "No automatic demo late fee; a past-due state requires human review."
+        ),
+        early_repayment_treatment=(
+            "Early repayment is permitted without a demo penalty; any unearned "
+            "fee treatment must be disclosed in a production quote."
+        ),
+        complaint_route=(
+            "Demo route: MarketFlow support in ALAT Help; no live complaint "
+            "is submitted from this sandbox."
+        ),
         supplier_payment=(
             demo_meta("simulated_nip_supplier_direct")
             if include_supplier_payment and offer.supplier_paid_at is not None
