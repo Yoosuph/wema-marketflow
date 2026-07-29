@@ -8,7 +8,9 @@ Build **Wema MarketFlow**, a Wema-owned restock rail for cash-heavy micro-retail
 > merchant fund the next restock safely.
 
 MarketFlow is not a new wallet, POS terminal, inventory application, marketplace, or
-generic loan. It is an orchestration layer over Wema's existing accounts, `*945#`,
+generic loan. It is an orchestration 
+
+layer over Wema's existing accounts, `*945#`,
 BankPass agents, ALATPay, POS/NQR, lending systems, and supplier relationships.
 
 The first controlled launch should be with community pharmacies and licensed Patent
