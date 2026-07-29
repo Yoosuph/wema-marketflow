@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -48,6 +49,11 @@ class Merchant(Base):
     credit_offers: Mapped[list["CreditOffer"]] = relationship(
         back_populates="merchant"
     )
+    open_banking_consent: Mapped["OpenBankingConsent | None"] = relationship(
+        back_populates="merchant",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
 
 class RestockPocket(Base):
@@ -72,6 +78,101 @@ class RestockPocket(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     merchant: Mapped[Merchant] = relationship(back_populates="pocket")
+
+
+class OpenBankingConsent(Base):
+    __tablename__ = "open_banking_consents"
+    __table_args__ = (
+        UniqueConstraint(
+            "merchant_id",
+            "consent_type",
+            name="uq_open_banking_consent_merchant_type",
+        ),
+        CheckConstraint(
+            "consent_type = 'EXTERNAL_DATA_READ'",
+            name="ck_open_banking_consent_type",
+        ),
+        CheckConstraint(
+            "purpose = 'affordability_read_only'",
+            name="ck_open_banking_consent_purpose",
+        ),
+        CheckConstraint(
+            "status IN ('not_requested', 'active', 'revoked')",
+            name="ck_open_banking_consent_status",
+        ),
+        CheckConstraint(
+            "synthetic_monthly_external_debt_kobo >= 0",
+            name="ck_open_banking_synthetic_debt_nonnegative",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"))
+    consent_type: Mapped[str] = mapped_column(
+        String(40), default="EXTERNAL_DATA_READ"
+    )
+    purpose: Mapped[str] = mapped_column(
+        String(64), default="affordability_read_only"
+    )
+    status: Mapped[str] = mapped_column(String(24), default="not_requested")
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    synthetic_monthly_external_debt_kobo: Mapped[int] = mapped_column(
+        Integer, default=0
+    )
+    grant_evidence_reference: Mapped[str | None] = mapped_column(
+        String(120), nullable=True
+    )
+    granted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    merchant: Mapped[Merchant] = relationship(
+        back_populates="open_banking_consent"
+    )
+    events: Mapped[list["OpenBankingConsentEvent"]] = relationship(
+        back_populates="consent",
+        cascade="all, delete-orphan",
+    )
+
+
+class OpenBankingConsentEvent(Base):
+    __tablename__ = "open_banking_consent_events"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose = 'affordability_read_only'",
+            name="ck_open_banking_event_purpose",
+        ),
+        CheckConstraint(
+            "previous_status IN ('not_requested', 'active', 'revoked')",
+            name="ck_open_banking_event_previous_status",
+        ),
+        CheckConstraint(
+            "new_status IN ('not_requested', 'active', 'revoked')",
+            name="ck_open_banking_event_new_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    consent_id: Mapped[str] = mapped_column(
+        ForeignKey("open_banking_consents.id")
+    )
+    event_type: Mapped[str] = mapped_column(String(48))
+    previous_status: Mapped[str] = mapped_column(String(24))
+    new_status: Mapped[str] = mapped_column(String(24))
+    purpose: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    evidence_reference: Mapped[str | None] = mapped_column(
+        String(120), nullable=True
+    )
+    reason: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    consent: Mapped[OpenBankingConsent] = relationship(back_populates="events")
 
 
 class Supplier(Base):
@@ -178,6 +279,11 @@ class Order(Base):
         back_populates="order",
         uselist=False,
     )
+    funding_intent: Mapped["FundingIntent | None"] = relationship(
+        back_populates="order",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
 
 class OrderLine(Base):
@@ -208,6 +314,43 @@ class OrderEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     order: Mapped[Order] = relationship(back_populates="events")
+
+
+class FundingIntent(Base):
+    __tablename__ = "funding_intents"
+    __table_args__ = (
+        UniqueConstraint(
+            "order_id",
+            name="uq_funding_intent_order",
+        ),
+        CheckConstraint(
+            "amount_kobo > 0",
+            name="ck_funding_intent_amount_positive",
+        ),
+        CheckConstraint(
+            "status IN ('POSTING_PENDING', 'POSTED', 'FAILED')",
+            name="ck_funding_intent_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    reference: Mapped[str] = mapped_column(String(40), unique=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"))
+    agent_id: Mapped[str] = mapped_column(ForeignKey("demo_agents.id"))
+    amount_kobo: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(
+        String(24), default="POSTING_PENDING"
+    )
+    posting_reference: Mapped[str | None] = mapped_column(
+        String(80), nullable=True, unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    posted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    order: Mapped[Order] = relationship(back_populates="funding_intent")
+    agent: Mapped["DemoAgent"] = relationship(back_populates="funding_intents")
 
 
 class TradeRecord(Base):
@@ -249,6 +392,15 @@ class CreditOffer(Base):
     offered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    repayment_mandate_reference: Mapped[str | None] = mapped_column(
+        String(120), nullable=True, unique=True
+    )
+    repayment_mandate_accepted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     supplier_paid_at: Mapped[datetime | None] = mapped_column(
@@ -360,6 +512,10 @@ class DemoAgent(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     cash_in_today_kobo: Mapped[int] = mapped_column(Integer, default=0)
     unresolved_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    funding_intents: Mapped[list[FundingIntent]] = relationship(
+        back_populates="agent"
+    )
 
 
 class OperationsAlert(Base):

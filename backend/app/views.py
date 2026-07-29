@@ -159,6 +159,11 @@ def order_to_read(order: Order) -> OrderRead:
             order.status == OrderStatus.DISPATCHED.value
             and order.delivery_otp_hash is not None
         ),
+        trade_record=(
+            trade_record_to_read(order.trade_record)
+            if order.trade_record is not None
+            else None
+        ),
         meta=demo_meta("marketflow_order_ledger"),
     )
 
@@ -213,6 +218,10 @@ def credit_offer_to_read(
         order_id=offer.order_id,
         supplier_id=offer.order.supplier_id,
         supplier_name=offer.order.supplier.name,
+        order_total=naira(offer.order.total_kobo),
+        pocket_contribution=naira(
+            max(0, offer.order.total_kobo - offer.principal_kobo)
+        ),
         status=CreditStatus(offer.status),
         principal=naira(offer.principal_kobo),
         fee=naira(offer.fee_kobo),
@@ -222,6 +231,9 @@ def credit_offer_to_read(
         maximum_term_days=offer.maximum_term_days,
         valid_until=offer.valid_until,
         accepted_at=offer.accepted_at,
+        terms_accepted_at=offer.terms_accepted_at,
+        repayment_mandate_reference=offer.repayment_mandate_reference,
+        repayment_mandate_accepted_at=offer.repayment_mandate_accepted_at,
         supplier_paid_at=offer.supplier_paid_at,
         fee_rate_percent=2.5,
         effective_annual_rate_percent=round(

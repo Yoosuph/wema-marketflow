@@ -78,6 +78,7 @@ class Client:
         *,
         payload: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        actor_role: str = "merchant",
         expected: tuple[int, ...] = (200,),
         api: bool = True,
     ) -> Any:
@@ -87,6 +88,7 @@ class Client:
         headers = {
             "Accept": "application/json",
             "User-Agent": "MarketFlow-API-Smoke/1.0",
+            "X-Actor-Role": actor_role,
         }
         if payload is not None:
             body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -378,6 +380,7 @@ def run(client: Client, audit: Audit) -> None:
             f"/orders/{order_id}/dispatch",
             payload={},
             idempotency_key=new_key("dispatch"),
+            actor_role="supplier",
         ),
         "DISPATCHED",
         "dispatched order",
@@ -419,6 +422,7 @@ def run(client: Client, audit: Audit) -> None:
             "POST",
             f"/orders/{order_id}/verify",
             idempotency_key=new_key("verify"),
+            actor_role="wema_ops",
         ),
         "trade record",
     )
@@ -566,6 +570,12 @@ def run(client: Client, audit: Audit) -> None:
         accepted.get("facilityReference"),
         "Accepted offer must expose a facility reference.",
     )
+    require(
+        accepted.get("repaymentMandateReference")
+        == "DEMO-SEPARATE-MANDATE-SMOKE"
+        and accepted.get("repaymentMandateAcceptedAt") is not None,
+        "Offer acceptance must persist the separate repayment mandate.",
+    )
     audit.check(
         int(accepted.get("receiptRepaymentPercentage", 0)) <= 15,
         "Receipt repayment mandate exceeds the 15% affordability ceiling.",
@@ -591,6 +601,7 @@ def run(client: Client, audit: Audit) -> None:
             f"/orders/{credit_order_id}/dispatch",
             payload={},
             idempotency_key=new_key("credit-dispatch"),
+            actor_role="supplier",
         ),
         "DISPATCHED",
         "dispatched credit order",
@@ -623,6 +634,7 @@ def run(client: Client, audit: Audit) -> None:
             "POST",
             f"/orders/{credit_order_id}/verify",
             idempotency_key=new_key("credit-verify"),
+            actor_role="wema_ops",
         ),
         "credit trade record",
     )
@@ -660,6 +672,7 @@ def run(client: Client, audit: Audit) -> None:
                 "businessPurpose": True,
             },
             idempotency_key=new_key("receipt"),
+            actor_role="wema_ops",
             expected=(201,),
         ),
         "qualifying receipt",
@@ -694,6 +707,7 @@ def run(client: Client, audit: Audit) -> None:
             f"/receipts/{receipt['id']}/reverse",
             payload=reverse_payload,
             idempotency_key=reversal_key,
+            actor_role="wema_ops",
         ),
         "reversed receipt",
     )
@@ -707,6 +721,7 @@ def run(client: Client, audit: Audit) -> None:
             f"/receipts/{receipt['id']}/reverse",
             payload=reverse_payload,
             idempotency_key=reversal_key,
+            actor_role="wema_ops",
         ),
         "replayed reversal",
     )
@@ -725,7 +740,11 @@ def run(client: Client, audit: Audit) -> None:
 
     print("[12/12] Reconciliation proves balanced shadow-ledger events")
     operations = mapping(
-        client.request("GET", "/operations/summary"),
+        client.request(
+            "GET",
+            "/operations/summary",
+            actor_role="wema_ops",
+        ),
         "operations summary",
     )
     simulated(operations, "operations summary")

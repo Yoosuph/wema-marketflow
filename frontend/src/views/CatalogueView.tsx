@@ -9,7 +9,7 @@ import {
   ShoppingBasket,
   Truck
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../App";
 import { api, apiRuntime, enablePreviewData } from "../api";
 import {
@@ -40,6 +40,8 @@ export function CatalogueView() {
   >("cluster_delivery");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [builderInView, setBuilderInView] = useState(false);
+  const builderRef = useRef<HTMLElement>(null);
 
   const items = resource.data?.items ?? [];
   const filtered = useMemo(() => {
@@ -69,10 +71,50 @@ export function CatalogueView() {
       sum + selection.item.unitPrice * selection.quantity,
     0
   );
-  const estimatedSavings = Math.round(subtotal * 0.025);
+  const estimatedSavings = selectedItems.reduce(
+    (sum, selection) =>
+      sum +
+      Math.max(
+        (selection.item.previousPrice ?? selection.item.unitPrice) -
+          selection.item.unitPrice,
+        0
+      ) *
+        selection.quantity,
+    0
+  );
   const deliveryFee =
-    fulfillment === "cluster_delivery" && subtotal > 0 ? 1_500 : 0;
+    fulfillment === "cluster_delivery" && subtotal > 0 ? 2_500 : 0;
   const total = subtotal + deliveryFee - estimatedSavings;
+  const selectedPackCount = selectedItems.reduce(
+    (sum, selection) => sum + selection.quantity,
+    0
+  );
+
+  useEffect(() => {
+    const builder = builderRef.current;
+    if (!builder || !("IntersectionObserver" in window)) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setBuilderInView(entry.isIntersecting),
+      { threshold: 0.2 }
+    );
+    observer.observe(builder);
+    return () => observer.disconnect();
+  }, [resource.data]);
+
+  function reviewOrder() {
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+    builderRef.current?.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+      block: "start"
+    });
+    window.setTimeout(
+      () => builderRef.current?.focus({ preventScroll: true }),
+      reducedMotion ? 0 : 250
+    );
+  }
 
   function updateQuantity(item: CatalogueItem, next: number) {
     const bounded = Math.min(
@@ -132,7 +174,7 @@ export function CatalogueView() {
   return (
     <div className="page-stack">
       <InlineNotice title="Approved demo catalogue" tone="info">
-        Products, prices and the SCIDaR facility shown here are simulated. This
+        Products, prices and the approved supplier shown here are simulated. This
         workflow records stock and settlement only; it holds no patient,
         prescription or clinical data.
       </InlineNotice>
@@ -289,7 +331,13 @@ export function CatalogueView() {
           )}
         </section>
 
-        <aside className="order-builder" aria-label="Restock order summary">
+        <aside
+          className="order-builder"
+          aria-label="Restock order summary"
+          id="restock-order-summary"
+          ref={builderRef}
+          tabIndex={-1}
+        >
           <div className="order-builder-title">
             <ShoppingBasket size={20} aria-hidden="true" />
             <div>
@@ -364,7 +412,7 @@ export function CatalogueView() {
               <dd>{formatMoney(deliveryFee)}</dd>
             </div>
             <div className="savings-row">
-              <dt>Estimated cluster saving</dt>
+              <dt>Recorded catalogue saving</dt>
               <dd>-{formatMoney(estimatedSavings)}</dd>
             </div>
             <div className="total-row">
@@ -380,8 +428,10 @@ export function CatalogueView() {
           )}
 
           <p className="fine-print">
-            Funds are reserved after confirmation. The simulated supplier is
-            settled only after delivery verification.
+            This creates a draft only. In Orders, confirm the price and choose
+            how to fund it. The simulated supplier is settled only after
+            delivery verification. Any saving shown is the exact difference
+            from the seeded prior catalogue price, not a promised rate.
           </p>
           <button
             type="button"
@@ -394,13 +444,39 @@ export function CatalogueView() {
             ) : (
               <>
                 <Check size={18} aria-hidden="true" />
-                Review and create order
+                Create draft order
               </>
             )}
           </button>
         </aside>
       </div>
+
+      {selectedItems.length > 0 && !builderInView && (
+        <div
+          className="catalogue-mobile-dock"
+          aria-live="polite"
+          aria-label={`${selectedPackCount} packs selected, ${formatMoney(
+            total
+          )} estimated total`}
+        >
+          <div>
+            <span>
+              {selectedPackCount}{" "}
+              {selectedPackCount === 1 ? "pack" : "packs"} selected
+            </span>
+            <strong>{formatMoney(total)}</strong>
+          </div>
+          <button
+            type="button"
+            className="button"
+            onClick={reviewOrder}
+            aria-controls="restock-order-summary"
+          >
+            <ShoppingBasket size={17} aria-hidden="true" />
+            Review order
+          </button>
+        </div>
+      )}
     </div>
   );
 }
-

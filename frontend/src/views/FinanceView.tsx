@@ -1,5 +1,6 @@
 import {
   ArrowDownLeft,
+  ArrowRight,
   ArrowUpRight,
   Banknote,
   BookOpenCheck,
@@ -10,7 +11,10 @@ import {
   Landmark,
   Printer,
   ReceiptText,
+  RefreshCcw,
   ShieldCheck,
+  Sparkles,
+  WalletCards,
   X
 } from "lucide-react";
 import { useState } from "react";
@@ -28,12 +32,14 @@ import {
   Spinner,
   StatusBadge,
   formatDate,
-  formatMoney
+  formatMoney,
+  handleTabListKeyDown
 } from "../components/ui";
 import { useResource } from "../hooks";
 import type {
   DecisionInput,
   EligibilityDecision,
+  ReceiptRecord,
   TransactionType
 } from "../types";
 
@@ -88,17 +94,23 @@ function OfferStatus({ decision }: { decision: EligibilityDecision }) {
 }
 
 export function FinanceView() {
-  const { notify } = useApp();
+  const { actorRole, navigate, notify, setActorRole } = useApp();
   const resource = useResource(api.getFinance, []);
   const [ledgerTab, setLedgerTab] = useState<LedgerTab>("receipts");
   const [acceptOpen, setAcceptOpen] = useState(false);
   const [acceptedDisclosure, setAcceptedDisclosure] = useState(false);
+  const [acceptedMandate, setAcceptedMandate] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [receiptAction, setReceiptAction] = useState<
+    "business" | "household" | "close" | "reverse" | null
+  >(null);
+  const [lastDemoReceipt, setLastDemoReceipt] =
+    useState<ReceiptRecord | null>(null);
 
   async function acceptOffer() {
     const offerId = resource.data?.eligibility.offerId;
-    if (!offerId || !acceptedDisclosure) return;
+    if (!offerId || !acceptedDisclosure || !acceptedMandate) return;
     setMutating(true);
     setMutationError(null);
     try {
@@ -106,9 +118,10 @@ export function FinanceView() {
       resource.setData(finance);
       setAcceptOpen(false);
       setAcceptedDisclosure(false);
+      setAcceptedMandate(false);
       notify("Top-up offer accepted", {
         detail:
-          "The facility can be applied only to an approved supplier order."
+          "The top-up can be used only for the linked approved supplier order."
       });
     } catch (error) {
       setMutationError(
@@ -145,6 +158,90 @@ export function FinanceView() {
     }
   }
 
+  async function postDemoReceipt(
+    kind: "business" | "household" | "close"
+  ) {
+    const finance = resource.data;
+    if (!finance) return;
+
+    const repaymentRate =
+      finance.eligibility.receiptRepaymentPercentage / 100;
+    const paid = finance.repayments.reduce(
+      (sum, repayment) => sum + repayment.amount,
+      0
+    );
+    const outstanding = Math.max(
+      finance.eligibility.totalRepayment - paid,
+      0
+    );
+    const amount =
+      kind === "close" && repaymentRate > 0
+        ? Math.min(Math.ceil(outstanding / repaymentRate), 5_000_000)
+        : kind === "household"
+          ? 25_000
+          : 50_000;
+
+    setReceiptAction(kind);
+    setMutationError(null);
+    try {
+      const receipt = await api.postReceipt({
+        externalReference: `CORE-DEMO-${kind.toUpperCase()}-${crypto.randomUUID()}`,
+        amount,
+        source: kind === "household" ? "other" : "wema_settlement",
+        businessPurpose: kind !== "household"
+      });
+      setLastDemoReceipt(receipt);
+      await resource.reload();
+      setLedgerTab("receipts");
+      notify(
+        kind === "household"
+          ? "Household transfer protected"
+          : kind === "close"
+            ? "Final receipt posted"
+            : "Business receipt posted",
+        {
+          detail:
+            kind === "household"
+              ? "The full transfer remained available; reserve and repayment were both zero."
+              : `${formatMoney(receipt.allocation.repayment)} repaid and ${formatMoney(
+                  receipt.allocation.reserve
+                )} moved to the optional pocket.`
+        }
+      );
+    } catch (error) {
+      setMutationError(
+        error instanceof Error
+          ? error.message
+          : "The simulated receipt could not be posted."
+      );
+    } finally {
+      setReceiptAction(null);
+    }
+  }
+
+  async function reverseLastReceipt() {
+    if (!lastDemoReceipt) return;
+    setReceiptAction("reverse");
+    setMutationError(null);
+    try {
+      const receipt = await api.reverseReceipt(lastDemoReceipt.id);
+      setLastDemoReceipt(receipt);
+      await resource.reload();
+      setLedgerTab("receipts");
+      notify("Receipt reversal applied once", {
+        detail: `${receipt.reference} restored its exact repayment and pocket allocations. A replay has no additional effect.`
+      });
+    } catch (error) {
+      setMutationError(
+        error instanceof Error
+          ? error.message
+          : "The simulated reversal could not be applied."
+      );
+    } finally {
+      setReceiptAction(null);
+    }
+  }
+
   if (resource.loading) return <PageSkeleton rows={7} />;
   if (resource.error || !resource.data) {
     return (
@@ -164,10 +261,19 @@ export function FinanceView() {
   const isAccepted = ["ACCEPTED", "ACTIVE", "REPAID"].includes(
     eligibility.status
   );
+  const completeOfferTerms = Boolean(
+    eligibility.lateTreatment &&
+      eligibility.earlyRepaymentTreatment &&
+      eligibility.complaintRoute &&
+      eligibility.effectiveAnnualRatePercent !== undefined
+  );
+  const facilityCanRepay = ["ACTIVE", "PAST_DUE"].includes(
+    eligibility.status
+  );
 
   return (
     <div className="page-stack">
-      <section className="offer-section">
+      <section className="offer-section" aria-busy={mutating}>
         <header className="offer-heading">
           <div>
             <span className="eyebrow">Supplier-paid stock top-up</span>
@@ -177,7 +283,7 @@ export function FinanceView() {
                     eligibility.proposedPrincipal
                   )} available for approved stock`
                 : isAccepted
-                  ? "Top-up facility accepted"
+                  ? "Top-up accepted"
                   : "Eligibility record"}
             </h2>
             <p>
@@ -193,7 +299,15 @@ export function FinanceView() {
 
         <div className="offer-terms">
           <div>
-            <span>Stock top-up</span>
+            <span>Approved order total</span>
+            <strong>{formatMoney(eligibility.orderTotal)}</strong>
+          </div>
+          <div>
+            <span>Your pocket contribution</span>
+            <strong>{formatMoney(eligibility.pocketContribution)}</strong>
+          </div>
+          <div>
+            <span>Supplier-paid top-up</span>
             <strong>{formatMoney(eligibility.proposedPrincipal)}</strong>
           </div>
           <div>
@@ -252,7 +366,8 @@ export function FinanceView() {
 
         <div className="offer-actions">
           {isOffered && (
-            <>
+            actorRole === "merchant" ? (
+              <>
               <button
                 type="button"
                 className="button button-primary"
@@ -264,26 +379,50 @@ export function FinanceView() {
                 <Check size={18} aria-hidden="true" />
                 Review and accept
               </button>
-              {apiRuntime.previewEnabled && (
+              <button
+                type="button"
+                className="button button-quiet"
+                onClick={() => void declineOffer()}
+                disabled={mutating}
+              >
+                <X size={17} aria-hidden="true" />
+                Decline offer
+              </button>
+              </>
+            ) : (
+              <div className="actor-gate-inline" role="status">
+                <ShieldCheck size={18} aria-hidden="true" />
+                <span>
+                  <strong>Amina, merchant, decides</strong>
+                  Credit cannot be accepted or declined by {actorRole.replace("_", " ")}.
+                </span>
                 <button
                   type="button"
-                  className="button button-quiet"
-                  onClick={() => void declineOffer()}
-                  disabled={mutating}
+                  className="button button-secondary"
+                  onClick={() => setActorRole("merchant")}
                 >
-                  <X size={17} aria-hidden="true" />
-                  Decline preview offer
+                  Switch actor
                 </button>
-              )}
-            </>
+              </div>
+            )
           )}
           {isAccepted && eligibility.facilityReference && (
-            <div className="facility-reference">
-              <CheckCircle2 aria-hidden="true" />
-              <span>
-                Facility reference
-                <strong>{eligibility.facilityReference}</strong>
-              </span>
+            <div className="accepted-offer-next">
+              <div className="facility-reference">
+                <CheckCircle2 aria-hidden="true" />
+                <span>
+                  Top-up reference
+                  <strong>{eligibility.facilityReference}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => navigate("orders")}
+              >
+                Continue in Orders
+                <ArrowRight size={17} aria-hidden="true" />
+              </button>
             </div>
           )}
         </div>
@@ -322,6 +461,16 @@ export function FinanceView() {
           <SectionHeading
             title="Data and payment authority"
             description="Affordability data and money movement are separate permissions."
+            action={
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => navigate("open_banking")}
+              >
+                <BookOpenCheck size={17} aria-hidden="true" />
+                Open consent sandbox
+              </button>
+            }
           />
           <div className="consent-status">
             <span className="consent-icon">
@@ -342,6 +491,32 @@ export function FinanceView() {
             </div>
             <StatusBadge label="No debit authority" tone="info" />
           </div>
+          <div className="consent-status repayment-mandate-status">
+            <span className="consent-icon">
+              <Landmark aria-hidden="true" />
+            </span>
+            <div>
+              <span>Qualifying-receipt repayment mandate</span>
+              <strong>
+                {(
+                  eligibility.repaymentMandateStatus ??
+                  (isAccepted ? "active" : "not_granted")
+                ).replaceAll("_", " ")}
+              </strong>
+              <small>
+                {eligibility.repaymentMandateReference ??
+                  "Granted only during separate offer acceptance"}
+              </small>
+            </div>
+            <StatusBadge
+              label="No household sweep"
+              tone={
+                eligibility.repaymentMandateStatus === "active"
+                  ? "success"
+                  : "neutral"
+              }
+            />
+          </div>
           <ul className="safeguard-list">
             {eligibility.safeguards.map((safeguard) => (
               <li key={safeguard}>
@@ -356,6 +531,150 @@ export function FinanceView() {
           </InlineNotice>
         </section>
       </div>
+
+      <section className="flat-section receipt-demo">
+        <SectionHeading
+          title="Receipt allocation demonstration"
+          description="Inject an independently labelled Wema-core event and inspect the deterministic ledger result."
+          action={
+            <SimulationTag mode={meta.mode} source="simulated_wema_core" />
+          }
+        />
+        {actorRole !== "wema_ops" ? (
+          <div className="actor-gate-inline" role="status">
+            <ShieldCheck size={18} aria-hidden="true" />
+            <span>
+              <strong>Kemi, Wema operations, posts core events</strong>
+              Merchant controls cannot manufacture a qualifying receipt or its
+              reversal.
+            </span>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => setActorRole("wema_ops")}
+            >
+              Switch actor
+            </button>
+          </div>
+        ) : (
+          <div className="receipt-demo-grid">
+          <button
+            type="button"
+            className="receipt-demo-action"
+            onClick={() => void postDemoReceipt("business")}
+            disabled={receiptAction !== null}
+          >
+            <span className="receipt-demo-icon receipt-demo-icon-business">
+              <WalletCards aria-hidden="true" />
+            </span>
+            <span>
+              <strong>Post NGN 50,000 business receipt</strong>
+              <small>Uses the accepted repayment mandate, then the optional reserve.</small>
+            </span>
+            {receiptAction === "business" ? (
+              <Spinner label="Posting receipt" />
+            ) : (
+              <ArrowRight aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className="receipt-demo-action"
+            onClick={() => void postDemoReceipt("household")}
+            disabled={receiptAction !== null}
+          >
+            <span className="receipt-demo-icon receipt-demo-icon-household">
+              <ShieldCheck aria-hidden="true" />
+            </span>
+            <span>
+              <strong>Post NGN 25,000 household transfer</strong>
+              <small>Proves that non-business money is not reserved or swept.</small>
+            </span>
+            {receiptAction === "household" ? (
+              <Spinner label="Posting protected transfer" />
+            ) : (
+              <ArrowRight aria-hidden="true" />
+            )}
+          </button>
+          {facilityCanRepay && (
+            <button
+              type="button"
+              className="receipt-demo-action"
+              onClick={() => void postDemoReceipt("close")}
+              disabled={receiptAction !== null}
+            >
+              <span className="receipt-demo-icon receipt-demo-icon-close">
+                <Sparkles aria-hidden="true" />
+              </span>
+              <span>
+                <strong>Post final capped receipt</strong>
+                <small>Applies only the amount still required, then closes the facility.</small>
+              </span>
+              {receiptAction === "close" ? (
+                <Spinner label="Closing facility" />
+              ) : (
+                <ArrowRight aria-hidden="true" />
+              )}
+            </button>
+          )}
+          {lastDemoReceipt && lastDemoReceipt.status === "posted" && (
+            <button
+              type="button"
+              className="receipt-demo-action"
+              onClick={() => void reverseLastReceipt()}
+              disabled={receiptAction !== null}
+            >
+              <span className="receipt-demo-icon receipt-demo-icon-reverse">
+                <RefreshCcw aria-hidden="true" />
+              </span>
+              <span>
+                <strong>Reverse {lastDemoReceipt.reference}</strong>
+                <small>Creates exact contra entries once; replay is idempotent.</small>
+              </span>
+              {receiptAction === "reverse" ? (
+                <Spinner label="Reversing receipt" />
+              ) : (
+                <ArrowRight aria-hidden="true" />
+              )}
+            </button>
+          )}
+          </div>
+        )}
+        {!facilityCanRepay && (
+          <InlineNotice title="Repayment is not active" tone="info">
+            A business receipt can still test the optional reserve. Complete and
+            verify a separately accepted supplier-paid order before any repayment
+            allocation is allowed.
+          </InlineNotice>
+        )}
+        {lastDemoReceipt && (
+          <div className="receipt-result" aria-live="polite">
+            <div>
+              <span>Latest event</span>
+              <strong>{lastDemoReceipt.reference}</strong>
+            </div>
+            <div>
+              <span>Repayment</span>
+              <strong>{formatMoney(lastDemoReceipt.allocation.repayment)}</strong>
+            </div>
+            <div>
+              <span>Optional reserve</span>
+              <strong>{formatMoney(lastDemoReceipt.allocation.reserve)}</strong>
+            </div>
+            <StatusBadge
+              label={lastDemoReceipt.status}
+              tone={
+                lastDemoReceipt.status === "posted" ? "success" : "neutral"
+              }
+            />
+          </div>
+        )}
+        {mutationError && (
+          <div className="form-error" role="alert">
+            {mutationError}
+          </div>
+        )}
+      </section>
 
       <section className="flat-section ledger-section">
         <SectionHeading
@@ -372,11 +691,19 @@ export function FinanceView() {
             </button>
           }
         />
-        <div className="tabs" role="tablist">
+        <div
+          className="tabs"
+          role="tablist"
+          aria-label="Finance ledger"
+          onKeyDown={handleTabListKeyDown}
+        >
           <button
             type="button"
+            id="finance-receipts-tab"
             role="tab"
             aria-selected={ledgerTab === "receipts"}
+            aria-controls="finance-receipts-panel"
+            tabIndex={ledgerTab === "receipts" ? 0 : -1}
             className={ledgerTab === "receipts" ? "active" : ""}
             onClick={() => setLedgerTab("receipts")}
           >
@@ -386,8 +713,11 @@ export function FinanceView() {
           </button>
           <button
             type="button"
+            id="finance-repayments-tab"
             role="tab"
             aria-selected={ledgerTab === "repayments"}
+            aria-controls="finance-repayments-panel"
+            tabIndex={ledgerTab === "repayments" ? 0 : -1}
             className={ledgerTab === "repayments" ? "active" : ""}
             onClick={() => setLedgerTab("repayments")}
           >
@@ -397,8 +727,14 @@ export function FinanceView() {
           </button>
         </div>
 
-        {ledgerTab === "receipts" &&
-          (transactions.length === 0 ? (
+        {ledgerTab === "receipts" && (
+          <div
+            id="finance-receipts-panel"
+            role="tabpanel"
+            aria-labelledby="finance-receipts-tab"
+            className="tab-panel"
+          >
+            {transactions.length === 0 ? (
             <EmptyState
               title="No posted receipts"
               description="Confirmed pocket deposits and allocations will appear here."
@@ -466,13 +802,21 @@ export function FinanceView() {
                 </tbody>
               </table>
             </div>
-          ))}
+            )}
+          </div>
+        )}
 
-        {ledgerTab === "repayments" &&
-          (repayments.length === 0 ? (
+        {ledgerTab === "repayments" && (
+          <div
+            id="finance-repayments-panel"
+            role="tabpanel"
+            aria-labelledby="finance-repayments-tab"
+            className="tab-panel"
+          >
+            {repayments.length === 0 ? (
             <EmptyState
               title="No repayments recorded"
-              description="A repayment appears only after a separately accepted supplier-paid facility becomes active."
+              description="A repayment appears only after a separately accepted supplier-paid top-up becomes active."
               icon={Banknote}
             />
           ) : (
@@ -513,7 +857,9 @@ export function FinanceView() {
                 </tbody>
               </table>
             </div>
-          ))}
+            )}
+          </div>
+        )}
       </section>
 
       <Modal
@@ -535,7 +881,12 @@ export function FinanceView() {
               type="button"
               className="button button-primary"
               onClick={() => void acceptOffer()}
-              disabled={!acceptedDisclosure || mutating}
+              disabled={
+                !acceptedDisclosure ||
+                !acceptedMandate ||
+                mutating ||
+                !completeOfferTerms
+              }
             >
               {mutating ? (
                 <Spinner label="Accepting offer" />
@@ -552,6 +903,14 @@ export function FinanceView() {
         <div className="accept-summary">
           <dl>
             <div>
+              <dt>Approved order total</dt>
+              <dd>{formatMoney(eligibility.orderTotal)}</dd>
+            </div>
+            <div>
+              <dt>Your pocket contribution</dt>
+              <dd>{formatMoney(eligibility.pocketContribution)}</dd>
+            </div>
+            <div>
               <dt>Supplier payment limit</dt>
               <dd>{formatMoney(eligibility.proposedPrincipal)}</dd>
             </div>
@@ -564,10 +923,44 @@ export function FinanceView() {
               <dd>{formatMoney(eligibility.totalRepayment)}</dd>
             </div>
             <div>
+              <dt>Qualifying receipt allocation</dt>
+              <dd>{eligibility.receiptRepaymentPercentage}%</dd>
+            </div>
+            <div>
               <dt>Maximum term</dt>
               <dd>{eligibility.maximumTermDays} days</dd>
             </div>
+            <div>
+              <dt>Effective annualized rate</dt>
+              <dd>
+                {eligibility.effectiveAnnualRatePercent !== undefined
+                  ? `${eligibility.effectiveAnnualRatePercent}%`
+                  : "Unavailable"}
+              </dd>
+            </div>
           </dl>
+          <div className="accept-treatment-grid">
+            <div>
+              <strong>Late payment treatment</strong>
+              <p>{eligibility.lateTreatment ?? "Term unavailable."}</p>
+            </div>
+            <div>
+              <strong>Early repayment</strong>
+              <p>
+                {eligibility.earlyRepaymentTreatment ?? "Term unavailable."}
+              </p>
+            </div>
+            <div>
+              <strong>Questions or complaints</strong>
+              <p>{eligibility.complaintRoute ?? "Route unavailable."}</p>
+            </div>
+          </div>
+          {!completeOfferTerms && (
+            <InlineNotice title="Offer terms are incomplete" tone="warning">
+              Acceptance is disabled until pricing, repayment treatment and the
+              complaint route are available.
+            </InlineNotice>
+          )}
           <label className="confirmation-check">
             <input
               type="checkbox"
@@ -582,12 +975,24 @@ export function FinanceView() {
               repayment.
             </span>
           </label>
+          <label className="confirmation-check">
+            <input
+              type="checkbox"
+              checked={acceptedMandate}
+              onChange={(event) => setAcceptedMandate(event.target.checked)}
+            />
+            <span>
+              I separately authorize the disclosed capped allocation from
+              qualifying business receipts for this facility. Household and
+              unrelated transfers remain excluded.
+            </span>
+          </label>
           <div className="authority-separation">
             <BookOpenCheck aria-hidden="true" />
             <span>
-              Open Banking read consent was used only for simulated
-              affordability. This acceptance is the separate facility
-              instruction.
+              {eligibility.openBanking.consentStatus === "active"
+                ? "Read-only Open Banking data was used for the simulated affordability comparison; it grants no debit authority."
+                : "No external Open Banking data was used for this decision. Any future read consent remains optional and separate."}
             </span>
           </div>
           {mutationError && (

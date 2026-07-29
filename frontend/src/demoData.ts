@@ -24,8 +24,8 @@ export const demoMeta = {
 
 export const demoProfile: MerchantProfile = {
   id: "mer_amara",
-  firstName: "Amara",
-  businessName: "Amara Community Medicines Demo",
+  firstName: "Amina",
+  businessName: "Amina Community Medicines Demo",
   businessType: "PPMV",
   marketName: "Abeokuta Health Retail Cluster",
   stallLabel: "Licensed PPMV outlet 18",
@@ -46,8 +46,8 @@ const activeOrder: Order = {
   status: "DISPATCHED",
   createdAt: ago(1_680),
   expectedAt: ahead(190),
-  supplierId: "supplier_scidar",
-  supplierName: "SCIDaR Supply Facility · simulated",
+  supplierId: "supplier_bridgecare_demo",
+  supplierName: "BridgeCare Essential Medicines Demo",
   deliveryLocation: "Licensed-outlet collection point, Gate 2",
   items: [
     {
@@ -281,8 +281,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 10,
       stockStatus: "in_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(1_440)
     },
     {
@@ -296,8 +296,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 6,
       stockStatus: "in_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(1_440)
     },
     {
@@ -311,8 +311,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 8,
       stockStatus: "low_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(1_440)
     },
     {
@@ -326,8 +326,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 10,
       stockStatus: "in_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(1_440)
     },
     {
@@ -341,8 +341,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 12,
       stockStatus: "in_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(720)
     },
     {
@@ -356,8 +356,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 8,
       stockStatus: "in_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(2_880)
     },
     {
@@ -371,8 +371,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 12,
       stockStatus: "in_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(2_880)
     },
     {
@@ -386,8 +386,8 @@ export const demoCatalogue: CatalogueResponse = {
       minimumQuantity: 1,
       maximumQuantity: 8,
       stockStatus: "out_of_stock",
-      supplierId: "supplier_scidar",
-      supplierName: "SCIDaR Supply Facility · simulated",
+      supplierId: "supplier_bridgecare_demo",
+      supplierName: "BridgeCare Essential Medicines Demo",
       priceValidUntil: ahead(2_880)
     }
   ],
@@ -401,8 +401,8 @@ export const demoCatalogue: CatalogueResponse = {
   ],
   suppliers: [
     {
-      id: "supplier_scidar",
-      name: "SCIDaR Supply Facility · simulated",
+      id: "supplier_bridgecare_demo",
+      name: "BridgeCare Essential Medicines Demo",
       fulfillmentLabel: "Licensed-outlet cluster delivery",
       minimumOrder: 25_000
     }
@@ -440,6 +440,9 @@ export const demoFinance: FinanceResponse = {
     status: "OFFERED",
     offerId: "offer_demo_018",
     facilityReference: null,
+    offerOrderId: "order_demo_2048",
+    orderTotal: 63_800,
+    pocketContribution: 48_800,
     limitAmount: 18_000,
     proposedPrincipal: 15_000,
     feeAmount: 900,
@@ -558,7 +561,7 @@ export const demoOperations: OperationsDashboard = {
       title: "Supplier delivery outside SLA",
       detail:
         "Three simulated facility orders are more than 90 minutes beyond the dispatch estimate.",
-      entityLabel: "SCIDaR Supply Facility · simulated",
+      entityLabel: "BridgeCare Essential Medicines Demo",
       createdAt: ago(72),
       status: "investigating",
       owner: "T. Adebayo"
@@ -606,8 +609,8 @@ export const demoOperations: OperationsDashboard = {
   ],
   suppliers: [
     {
-      id: "supplier_scidar",
-      name: "SCIDaR Supply Facility · simulated",
+      id: "supplier_bridgecare_demo",
+      name: "BridgeCare Essential Medicines Demo",
       status: "watch",
       fulfillmentRate: 96.4,
       openOrders: 27,

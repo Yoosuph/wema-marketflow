@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Banknote,
   Check,
+  ClipboardCheck,
   Clock3,
   Landmark,
   Radio,
@@ -30,7 +31,8 @@ import {
   StatusBadge,
   formatDate,
   formatMoney,
-  formatRelative
+  formatRelative,
+  handleTabListKeyDown
 } from "../components/ui";
 import { useResource } from "../hooks";
 import type {
@@ -40,7 +42,50 @@ import type {
   SupplierHealth
 } from "../types";
 
-type OpsTab = "exceptions" | "reconciliation" | "network";
+type OpsTab = "exceptions" | "reconciliation" | "network" | "scorecard";
+
+const pilotMetricContracts = [
+  {
+    metric: "Three-cycle completion",
+    formula: "Merchants with 3 verified cycles / activated merchants",
+    gate: "At least 60% in Stage 1"
+  },
+  {
+    metric: "Wema settlement share",
+    formula: "Repeat wholesale spend settled at Wema / repeat wholesale spend",
+    gate: "At least 40%"
+  },
+  {
+    metric: "Merchant stock benefit",
+    formula: "Matched-basket delivered cost or documented fulfilment-time delta",
+    gate: "At least 2% cost benefit or equivalent"
+  },
+  {
+    metric: "Cash posting control",
+    formula: "Confirmed cash postings / all agent cash intents",
+    gate: "Above 99.5%; none unmatched after 24h"
+  },
+  {
+    metric: "Next-day reconciliation",
+    formula: "Trades fully matched by T+1 / trades due for matching",
+    gate: "At least 95%"
+  },
+  {
+    metric: "Trust and loss",
+    formula: "Disputes / deliveries; fraud and recon loss / throughput",
+    gate: "Disputes below 2%; loss below 10 bps"
+  },
+  {
+    metric: "Pay-now contribution",
+    formula: "Order revenue - supplier benefit - fulfilment - servicing - risk cost",
+    gate: "Positive before lending income or subsidy"
+  },
+  {
+    metric: "Controlled-credit risk",
+    formula: "PAR30 principal / credit principal; annualized net loss / principal",
+    gate: "PAR30 at most 6%; net loss at most 10%"
+  }
+];
 
 function AlertRow({
   alert,
@@ -370,11 +415,19 @@ export function OperationsView() {
         </article>
       </section>
 
-      <div className="tabs ops-tabs" role="tablist">
+      <div
+        className="tabs ops-tabs"
+        role="tablist"
+        aria-label="Operations views"
+        onKeyDown={handleTabListKeyDown}
+      >
         <button
           type="button"
+          id="ops-exceptions-tab"
           role="tab"
           aria-selected={activeTab === "exceptions"}
+          aria-controls="ops-exceptions-panel"
+          tabIndex={activeTab === "exceptions" ? 0 : -1}
           className={activeTab === "exceptions" ? "active" : ""}
           onClick={() => setActiveTab("exceptions")}
         >
@@ -384,8 +437,11 @@ export function OperationsView() {
         </button>
         <button
           type="button"
+          id="ops-reconciliation-tab"
           role="tab"
           aria-selected={activeTab === "reconciliation"}
+          aria-controls="ops-reconciliation-panel"
+          tabIndex={activeTab === "reconciliation" ? 0 : -1}
           className={activeTab === "reconciliation" ? "active" : ""}
           onClick={() => setActiveTab("reconciliation")}
         >
@@ -401,18 +457,40 @@ export function OperationsView() {
         </button>
         <button
           type="button"
+          id="ops-network-tab"
           role="tab"
           aria-selected={activeTab === "network"}
+          aria-controls="ops-network-panel"
+          tabIndex={activeTab === "network" ? 0 : -1}
           className={activeTab === "network" ? "active" : ""}
           onClick={() => setActiveTab("network")}
         >
           <Activity size={17} aria-hidden="true" />
           Agent & supplier health
         </button>
+        <button
+          type="button"
+          id="ops-scorecard-tab"
+          role="tab"
+          aria-selected={activeTab === "scorecard"}
+          aria-controls="ops-scorecard-panel"
+          tabIndex={activeTab === "scorecard" ? 0 : -1}
+          className={activeTab === "scorecard" ? "active" : ""}
+          onClick={() => setActiveTab("scorecard")}
+        >
+          <ClipboardCheck size={17} aria-hidden="true" />
+          Pilot gates
+          <span>{pilotMetricContracts.length}</span>
+        </button>
       </div>
 
       {activeTab === "exceptions" && (
-        <section className="flat-section">
+        <section
+          className="flat-section tab-panel"
+          id="ops-exceptions-panel"
+          role="tabpanel"
+          aria-labelledby="ops-exceptions-tab"
+        >
           <SectionHeading
             title="Exception queue"
             description="Resolve only after the underlying ledger or fulfilment evidence has been checked."
@@ -437,7 +515,12 @@ export function OperationsView() {
       )}
 
       {activeTab === "reconciliation" && (
-        <section className="flat-section">
+        <section
+          className="flat-section tab-panel"
+          id="ops-reconciliation-panel"
+          role="tabpanel"
+          aria-labelledby="ops-reconciliation-tab"
+        >
           <SectionHeading
             title="Ledger reconciliation"
             description="MarketFlow records are compared with simulated bank, NIP and supplier adapters."
@@ -457,7 +540,12 @@ export function OperationsView() {
       )}
 
       {activeTab === "network" && (
-        <div className="network-sections">
+        <div
+          className="network-sections tab-panel"
+          id="ops-network-panel"
+          role="tabpanel"
+          aria-labelledby="ops-network-tab"
+        >
           <section className="flat-section">
             <SectionHeading
               title="Fixed Wema kiosks"
@@ -483,6 +571,53 @@ export function OperationsView() {
         </div>
       )}
 
+      {activeTab === "scorecard" && (
+        <section
+          className="flat-section tab-panel"
+          id="ops-scorecard-panel"
+          role="tabpanel"
+          aria-labelledby="ops-scorecard-tab"
+        >
+          <SectionHeading
+            title="Controlled-pilot scorecard"
+            description="Definitions are fixed before launch; demo fixtures are never reported as merchant outcomes."
+            action={
+              <StatusBadge label="Pilot data required" tone="warning" />
+            }
+          />
+          <InlineNotice title="Stage sequence is a hard gate" tone="warning">
+            Run utility-before-credit for 12 weeks. Credit remains shadow-only
+            until pay-now value, reconciliation and control thresholds pass.
+          </InlineNotice>
+          <div className="responsive-table pilot-scorecard-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Metric contract</th>
+                  <th>Calculation</th>
+                  <th>Continue gate</th>
+                  <th>Demo result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pilotMetricContracts.map((metric) => (
+                  <tr key={metric.metric}>
+                    <td data-label="Metric contract">
+                      <strong>{metric.metric}</strong>
+                    </td>
+                    <td data-label="Calculation">{metric.formula}</td>
+                    <td data-label="Continue gate">{metric.gate}</td>
+                    <td data-label="Demo result">
+                      <StatusBadge label="Not measured" tone="neutral" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <section className="ops-control-strip">
         <div>
           <Landmark aria-hidden="true" />
@@ -502,7 +637,8 @@ export function OperationsView() {
           <ShieldCheck aria-hidden="true" />
           <span>
             <strong>Evidence before settlement</strong>
-            Delivery confirmation completes the trade record.
+            Delivery confirmation and evidence verification complete the trade
+            record.
           </span>
         </div>
       </section>

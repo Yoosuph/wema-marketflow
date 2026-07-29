@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +35,7 @@ class MarketFlowApiTests(unittest.TestCase):
             self.client = AsyncClient(
                 transport=ASGITransport(app=self.app),
                 base_url="http://test",
+                headers={"X-Actor-Role": "merchant"},
             )
             try:
                 await self._health_openapi_and_safe_health_vertical_seed()
@@ -84,14 +86,31 @@ class MarketFlowApiTests(unittest.TestCase):
         self.assertEqual(settings.status_code, 200)
         self.assertEqual(settings.json()["autoReserve"]["percentage"], 3)
 
-        operations = await self.client.get("/api/v1/operations/dashboard")
+        denied_operations = await self.client.get(
+            "/api/v1/operations/dashboard"
+        )
+        self.assertEqual(denied_operations.status_code, 403)
+        operations = await self.client.get(
+            "/api/v1/operations/dashboard",
+            headers={"X-Actor-Role": "wema_ops"},
+        )
         self.assertEqual(operations.status_code, 200)
         self.assertFalse(operations.json()["meta"]["productionConnection"])
 
     async def _funding_holds_before_delivery_and_verify_settles(self) -> None:
+        merchant_dispatch = await self.client.post(
+            "/api/v1/orders/ord_active_01/dispatch",
+            headers={"Idempotency-Key": "merchant-cannot-dispatch"},
+            json={},
+        )
+        self.assertEqual(merchant_dispatch.status_code, 403)
+
         invalid = await self.client.post(
             "/api/v1/orders/ord_active_01/dispatch",
-            headers={"Idempotency-Key": "dispatch-before-funding"},
+            headers={
+                "Idempotency-Key": "dispatch-before-funding",
+                "X-Actor-Role": "supplier",
+            },
             json={},
         )
         self.assertEqual(invalid.status_code, 409)
@@ -145,7 +164,10 @@ class MarketFlowApiTests(unittest.TestCase):
 
         dispatched = await self.client.post(
             "/api/v1/orders/ord_active_01/dispatch",
-            headers={"Idempotency-Key": "dispatch-active-order"},
+            headers={
+                "Idempotency-Key": "dispatch-active-order",
+                "X-Actor-Role": "supplier",
+            },
             json={},
         )
         self.assertEqual(dispatched.status_code, 200)
@@ -168,19 +190,41 @@ class MarketFlowApiTests(unittest.TestCase):
         )
         self.assertEqual(delivered.json()["status"], "DELIVERED")
 
+        supplier_verify = await self.client.post(
+            "/api/v1/orders/ord_active_01/verify",
+            headers={
+                "Idempotency-Key": "supplier-cannot-verify",
+                "X-Actor-Role": "supplier",
+            },
+        )
+        self.assertEqual(supplier_verify.status_code, 403)
+
         verified = await self.client.post(
             "/api/v1/orders/ord_active_01/verify",
-            headers={"Idempotency-Key": "verify-active-order"},
+            headers={
+                "Idempotency-Key": "verify-active-order",
+                "X-Actor-Role": "wema_ops",
+            },
         )
         replayed_verify = await self.client.post(
             "/api/v1/orders/ord_active_01/verify",
-            headers={"Idempotency-Key": "verify-active-order"},
+            headers={
+                "Idempotency-Key": "verify-active-order",
+                "X-Actor-Role": "wema_ops",
+            },
         )
         self.assertEqual(verified.status_code, 200)
         self.assertEqual(verified.json(), replayed_verify.json())
         self.assertEqual(
             verified.json()["evidence"],
             ["invoice", "settlement", "delivery"],
+        )
+        verified_order = (
+            await self.client.get("/api/v1/orders/ord_active_01")
+        ).json()
+        self.assertEqual(
+            verified_order["tradeRecord"]["settlementReference"],
+            verified.json()["settlementReference"],
         )
         settled_pocket = (
             await self.client.get(
@@ -213,7 +257,27 @@ class MarketFlowApiTests(unittest.TestCase):
             json={"requestedPrincipal": 27_000, "pocketContribution": 12_100},
         )
         self.assertEqual(offer.status_code, 201, offer.text)
-        offer_id = offer.json()["id"]
+        offer_payload = offer.json()
+        self.assertEqual(offer_payload["orderTotal"], 39_100)
+        self.assertEqual(offer_payload["pocketContribution"], 12_100)
+        self.assertEqual(offer_payload["principal"], 27_000)
+        self.assertIn("human review", offer_payload["lateTreatment"])
+        self.assertIn(
+            "without a demo penalty",
+            offer_payload["earlyRepaymentTreatment"],
+        )
+        self.assertIn("ALAT Help", offer_payload["complaintRoute"])
+
+        finance = (
+            await self.client.get(
+                "/api/v1/merchants/merchant_demo_001/finance"
+            )
+        ).json()
+        self.assertEqual(finance["eligibility"]["offerOrderId"], "ord_active_01")
+        self.assertEqual(finance["eligibility"]["orderTotal"], 39_100)
+        self.assertEqual(finance["eligibility"]["pocketContribution"], 12_100)
+
+        offer_id = offer_payload["id"]
         accepted = await self.client.post(
             f"/api/v1/credit-offers/{offer_id}/accept",
             headers={"Idempotency-Key": "accept-active-offer-001"},
@@ -224,12 +288,21 @@ class MarketFlowApiTests(unittest.TestCase):
         )
         self.assertEqual(accepted.status_code, 200, accepted.text)
         self.assertEqual(accepted.json()["status"], "ACCEPTED")
+        self.assertEqual(
+            accepted.json()["repaymentMandateReference"],
+            "DEMO-MFA-ACCEPTED",
+        )
+        self.assertIsNotNone(accepted.json()["repaymentMandateAcceptedAt"])
+        self.assertIsNotNone(accepted.json()["termsAcceptedAt"])
         self.assertIsNone(accepted.json()["supplierPaidAt"])
         original_outstanding = accepted.json()["outstanding"]
 
         await self.client.post(
             "/api/v1/orders/ord_active_01/dispatch",
-            headers={"Idempotency-Key": "credit-order-dispatch"},
+            headers={
+                "Idempotency-Key": "credit-order-dispatch",
+                "X-Actor-Role": "supplier",
+            },
             json={},
         )
         otp = (
@@ -244,7 +317,10 @@ class MarketFlowApiTests(unittest.TestCase):
         )
         verified = await self.client.post(
             "/api/v1/orders/ord_active_01/verify",
-            headers={"Idempotency-Key": "credit-order-verify"},
+            headers={
+                "Idempotency-Key": "credit-order-verify",
+                "X-Actor-Role": "wema_ops",
+            },
         )
         self.assertEqual(verified.status_code, 200, verified.text)
         active = await self.client.get(f"/api/v1/credit-offers/{offer_id}")
@@ -258,31 +334,49 @@ class MarketFlowApiTests(unittest.TestCase):
             "source": "wema_settlement",
             "businessPurpose": True,
         }
+        merchant_posted = await self.client.post(
+            "/api/v1/receipts",
+            headers={"Idempotency-Key": "merchant-cannot-post-core-receipt"},
+            json=receipt_payload,
+        )
+        self.assertEqual(merchant_posted.status_code, 403)
         posted = await self.client.post(
             "/api/v1/receipts",
-            headers={"Idempotency-Key": "receipt-core-test-001"},
+            headers={
+                "Idempotency-Key": "receipt-core-test-001",
+                "X-Actor-Role": "wema_ops",
+            },
             json=receipt_payload,
         )
         replayed = await self.client.post(
             "/api/v1/receipts",
-            headers={"Idempotency-Key": "receipt-core-test-001"},
+            headers={
+                "Idempotency-Key": "receipt-core-test-001",
+                "X-Actor-Role": "wema_ops",
+            },
             json=receipt_payload,
         )
         self.assertEqual(posted.status_code, 201, posted.text)
         self.assertEqual(posted.json(), replayed.json())
         self.assertEqual(posted.json()["allocation"]["repayment"], 4_000)
-        self.assertEqual(posted.json()["allocation"]["reserve"], 2_300)
+        self.assertEqual(posted.json()["allocation"]["reserve"], 2_500)
         receipt_id = posted.json()["id"]
 
         reversal_payload = {"reason": "Simulated upstream credit reversal"}
         reversed_receipt = await self.client.post(
             f"/api/v1/receipts/{receipt_id}/reverse",
-            headers={"Idempotency-Key": "reverse-core-test-001"},
+            headers={
+                "Idempotency-Key": "reverse-core-test-001",
+                "X-Actor-Role": "wema_ops",
+            },
             json=reversal_payload,
         )
         replayed_reversal = await self.client.post(
             f"/api/v1/receipts/{receipt_id}/reverse",
-            headers={"Idempotency-Key": "reverse-core-test-001"},
+            headers={
+                "Idempotency-Key": "reverse-core-test-001",
+                "X-Actor-Role": "wema_ops",
+            },
             json=reversal_payload,
         )
         self.assertEqual(reversed_receipt.status_code, 200, reversed_receipt.text)
@@ -293,6 +387,77 @@ class MarketFlowApiTests(unittest.TestCase):
             await self.client.get(f"/api/v1/credit-offers/{offer_id}")
         ).json()
         self.assertEqual(restored_offer["outstanding"], original_outstanding)
+
+        household = await self.client.post(
+            "/api/v1/receipts",
+            headers={
+                "Idempotency-Key": "household-transfer-protected-001",
+                "X-Actor-Role": "wema_ops",
+            },
+            json={
+                "merchantId": "merchant_demo_001",
+                "externalReference": "HOUSEHOLD-TRANSFER-001",
+                "amount": 25_000,
+                "source": "other",
+                "businessPurpose": False,
+            },
+        )
+        self.assertEqual(household.status_code, 201, household.text)
+        self.assertFalse(household.json()["qualifying"])
+        self.assertEqual(household.json()["allocation"]["repayment"], 0)
+        self.assertEqual(household.json()["allocation"]["reserve"], 0)
+        self.assertEqual(
+            household.json()["allocation"]["settlementNet"],
+            25_000,
+        )
+        after_household = (
+            await self.client.get(f"/api/v1/credit-offers/{offer_id}")
+        ).json()
+        self.assertEqual(after_household["outstanding"], original_outstanding)
+
+        closing_amount = math.ceil(original_outstanding / 0.08)
+        closing_receipt = await self.client.post(
+            "/api/v1/receipts",
+            headers={
+                "Idempotency-Key": "facility-closing-receipt-001",
+                "X-Actor-Role": "wema_ops",
+            },
+            json={
+                "merchantId": "merchant_demo_001",
+                "externalReference": "FACILITY-CLOSE-001",
+                "amount": closing_amount,
+                "source": "wema_settlement",
+                "businessPurpose": True,
+            },
+        )
+        self.assertEqual(closing_receipt.status_code, 201, closing_receipt.text)
+        self.assertEqual(
+            closing_receipt.json()["allocation"]["repayment"],
+            original_outstanding,
+        )
+        repaid_offer = (
+            await self.client.get(f"/api/v1/credit-offers/{offer_id}")
+        ).json()
+        self.assertEqual(repaid_offer["status"], "REPAID")
+        self.assertEqual(repaid_offer["outstanding"], 0)
+
+        later_receipt = await self.client.post(
+            "/api/v1/receipts",
+            headers={
+                "Idempotency-Key": "post-closure-receipt-001",
+                "X-Actor-Role": "wema_ops",
+            },
+            json={
+                "merchantId": "merchant_demo_001",
+                "externalReference": "POST-CLOSURE-001",
+                "amount": 10_000,
+                "source": "wema_settlement",
+                "businessPurpose": True,
+            },
+        )
+        self.assertEqual(later_receipt.status_code, 201, later_receipt.text)
+        self.assertEqual(later_receipt.json()["allocation"]["repayment"], 0)
+        self.assertIsNone(later_receipt.json()["facilityReference"])
         await self._assert_all_ledger_events_balance()
 
     async def _demo_reset_restores_seed(self) -> None:

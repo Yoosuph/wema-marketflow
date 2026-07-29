@@ -1,5 +1,7 @@
 export type IntegrationMode = "simulated" | "live";
 
+export type ActorRole = "merchant" | "agent" | "supplier" | "wema_ops";
+
 export interface DemoMetadata {
   mode: IntegrationMode;
   productionConnection: boolean;
@@ -82,6 +84,7 @@ export interface Order {
   };
   timeline: TimelineEvent[];
   deliveryOtpAvailable: boolean;
+  tradeRecord?: TradeRecord | null;
   meta: DemoMetadata;
 }
 
@@ -199,6 +202,57 @@ export interface Repayment {
   occurredAt: string;
 }
 
+export type ReceiptSource =
+  | "wema_settlement"
+  | "agent_cash_in"
+  | "external_read_only"
+  | "other";
+
+export interface ReceiptRecord {
+  id: string;
+  reference: string;
+  merchantId: string;
+  externalReference: string;
+  amount: number;
+  source: ReceiptSource;
+  businessPurpose: boolean;
+  qualifying: boolean;
+  status: "posted" | "reversed";
+  allocation: {
+    repayment: number;
+    reserve: number;
+    settlementNet: number;
+  };
+  facilityReference: string | null;
+  postedAt: string;
+  reversedAt: string | null;
+  reversalReason: string | null;
+  meta: DemoMetadata;
+}
+
+export interface CreateReceiptPayload {
+  externalReference: string;
+  amount: number;
+  source: ReceiptSource;
+  businessPurpose: boolean;
+}
+
+export interface FundingIntent {
+  id: string;
+  reference: string;
+  orderId: string;
+  orderReference: string;
+  agentId: string;
+  agentName: string;
+  amount: number;
+  status: "POSTING_PENDING" | "POSTED" | "FAILED";
+  postingReference: string | null;
+  createdAt: string;
+  postedAt: string | null;
+  customerMessage: string;
+  meta: DemoMetadata;
+}
+
 export interface FinanceResponse {
   eligibility: EligibilityDecision;
   transactions: Transaction[];
@@ -226,6 +280,9 @@ export interface EligibilityDecision {
     | "PAST_DUE";
   offerId: string | null;
   facilityReference: string | null;
+  offerOrderId: string | null;
+  orderTotal: number;
+  pocketContribution: number;
   limitAmount: number;
   proposedPrincipal: number;
   feeAmount: number;
@@ -249,6 +306,55 @@ export interface EligibilityDecision {
     dataUse: "affordability_read_only";
     lastRefreshedAt: string | null;
   };
+  repaymentMandateStatus?: "not_granted" | "active";
+  repaymentMandateReference?: string | null;
+}
+
+export interface OpenBankingConsentEvent {
+  id: string;
+  eventType:
+    | "EXTERNAL_DATA_READ_GRANTED"
+    | "EXTERNAL_DATA_READ_REVOKED";
+  previousStatus: "not_requested" | "active" | "revoked";
+  newStatus: "not_requested" | "active" | "revoked";
+  purpose: "affordability_read_only";
+  idempotencyKey: string;
+  evidenceReference: string | null;
+  reason: string | null;
+  occurredAt: string;
+}
+
+export interface OpenBankingConsent {
+  id: string;
+  merchantId: string;
+  consentType: "EXTERNAL_DATA_READ";
+  purpose: "affordability_read_only";
+  status: "not_requested" | "active" | "revoked";
+  version: number;
+  debitAuthority: false;
+  grantedAt: string | null;
+  revokedAt: string | null;
+  events: OpenBankingConsentEvent[];
+  meta: DemoMetadata;
+}
+
+export interface OpenBankingComparison {
+  consent: OpenBankingConsent;
+  comparisonAvailable: boolean;
+  externalDataStatus: "unavailable" | "synthetic_available";
+  wemaOnlyLimit: number;
+  syntheticMonthlyExternalDebtObligation: number | null;
+  beforeLimit: number | null;
+  afterLimit: number | null;
+  reduction: number | null;
+  reason:
+    | "LIMITED_BY_EXTERNAL_OBLIGATIONS"
+    | "EXTERNAL_OBLIGATION_NO_LIMIT_CHANGE"
+    | null;
+  debitAuthority: false;
+  primaryEligibilityUnchanged: true;
+  notice: string;
+  meta: DemoMetadata;
 }
 
 export type AlertSeverity = "critical" | "warning" | "info";
@@ -368,6 +474,8 @@ export interface CreditOffer {
   orderId: string;
   supplierId: string;
   supplierName: string;
+  orderTotal: number;
+  pocketContribution: number;
   status: EligibilityDecision["status"];
   principal: number;
   fee: number;

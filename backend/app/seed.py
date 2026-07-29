@@ -14,6 +14,7 @@ from app.models import (
     DemoAgent,
     LedgerEvent,
     Merchant,
+    OpenBankingConsent,
     OperationsAlert,
     Order,
     OrderEvent,
@@ -26,7 +27,7 @@ from app.models import (
 
 
 DEMO_MERCHANT_ID = "mer_amara"
-DEMO_SUPPLIER_ID = "sup_scidar_sandbox"
+DEMO_SUPPLIER_ID = "sup_bridgecare_demo"
 
 
 def _kobo(naira: int) -> int:
@@ -41,19 +42,53 @@ def _id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
 
 
+def _initial_open_banking_consent(
+    merchant: Merchant,
+    *,
+    created_at: datetime,
+) -> OpenBankingConsent:
+    return OpenBankingConsent(
+        id=f"obc_{merchant.id}",
+        merchant=merchant,
+        consent_type="EXTERNAL_DATA_READ",
+        purpose="affordability_read_only",
+        status="not_requested",
+        version=0,
+        synthetic_monthly_external_debt_kobo=_kobo(8_000),
+        created_at=created_at,
+        updated_at=created_at,
+    )
+
+
 async def seed_database(session: AsyncSession) -> None:
-    exists = (
-        await session.execute(select(Merchant.id).limit(1))
+    existing_merchant = (
+        await session.execute(select(Merchant).limit(1))
     ).scalar_one_or_none()
-    if exists is not None:
+    if existing_merchant is not None:
+        consent_exists = (
+            await session.execute(
+                select(OpenBankingConsent.id).where(
+                    OpenBankingConsent.merchant_id == existing_merchant.id,
+                    OpenBankingConsent.consent_type == "EXTERNAL_DATA_READ",
+                )
+            )
+        ).scalar_one_or_none()
+        if consent_exists is None:
+            session.add(
+                _initial_open_banking_consent(
+                    existing_merchant,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            await session.flush()
         return
 
     now = datetime.now(timezone.utc)
 
     merchant = Merchant(
         id=DEMO_MERCHANT_ID,
-        first_name="Amara",
-        business_name="Amara Community Medicines Demo",
+        first_name="Amina",
+        business_name="Amina Community Medicines Demo",
         market_name="Oyingbo Medicines Cluster",
         stall_label="PPMV Stall C-14",
         phone_masked="+234 80* *** 1842",
@@ -83,13 +118,17 @@ async def seed_database(session: AsyncSession) -> None:
 
     supplier = Supplier(
         id=DEMO_SUPPLIER_ID,
-        name="SCIDaR Distribution Sandbox",
-        facility_label="Simulated essential-health distribution facility",
+        name="BridgeCare Essential Medicines Demo",
+        facility_label="Simulated SCIDaR channel-partner pathway",
         fulfillment_label="Cluster delivery in 1-2 demo days",
         minimum_order_kobo=_kobo(15_000),
         status="healthy",
         is_simulated=True,
         created_at=now - timedelta(days=180),
+    )
+    open_banking_consent = _initial_open_banking_consent(
+        merchant,
+        created_at=now,
     )
 
     catalogue = [
@@ -428,6 +467,7 @@ async def seed_database(session: AsyncSession) -> None:
     session.add_all(
         [
             merchant,
+            open_banking_consent,
             supplier,
             *catalogue,
             *receipts,

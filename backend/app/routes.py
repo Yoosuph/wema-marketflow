@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import ActorRole, require_actor
 from app.database import Database
 from app.domain import DomainConflict, DomainNotFound, OrderStatus
 from app.finance_service import (
@@ -26,7 +27,16 @@ from app.idempotency import (
     request_fingerprint,
     store_response,
 )
+from app.funding_service import (
+    confirm_agent_funding_posting,
+    create_agent_funding_intent,
+)
 from app.models import OperationsAlert
+from app.open_banking_service import (
+    grant_external_read_consent,
+    open_banking_comparison,
+    revoke_external_read_consent,
+)
 from app.order_service import (
     cancel_order,
     confirm_delivery,
@@ -52,6 +62,7 @@ from app.schemas import (
     AcceptCreditOfferRequest,
     CatalogueResponse,
     CreateCreditOfferRequest,
+    CreateFundingIntentRequest,
     CreateOrderRequest,
     CreateReceiptRequest,
     CreditOfferRead,
@@ -64,7 +75,11 @@ from app.schemas import (
     FinanceResponse,
     FrontendOfferActionRequest,
     FundOrderRequest,
+    FundingIntentRead,
+    GrantOpenBankingConsentRequest,
     MerchantProfile,
+    OpenBankingComparisonResponse,
+    OpenBankingConsentRead,
     OperationsDashboard,
     OrderListResponse,
     OrderRead,
@@ -75,6 +90,7 @@ from app.schemas import (
     ReceiptRead,
     ReleasePocketRequest,
     ResolveDisputeRequest,
+    RevokeOpenBankingConsentRequest,
     ReverseReceiptRequest,
     TradeRecordRead,
     UpdatePocketSettingsRequest,
@@ -110,6 +126,25 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+AgentActorDep = Annotated[
+    ActorRole,
+    Depends(require_actor(ActorRole.AGENT)),
+]
+WemaOpsActorDep = Annotated[
+    ActorRole,
+    Depends(require_actor(ActorRole.WEMA_OPS)),
+]
+
+
+def _require_open_banking_sandbox(request: Request) -> None:
+    if not request.app.state.settings.is_demo:
+        raise DomainConflict(
+            "OPEN_BANKING_SANDBOX_DISABLED",
+            (
+                "The optional Open Banking comparison is a synthetic future "
+                "sandbox and is disabled outside a demo environment."
+            ),
+        )
 
 
 async def _idempotent(
@@ -215,6 +250,7 @@ async def get_order(order_id: str, session: SessionDep) -> OrderRead:
     response_model=OrderRead,
     status_code=status.HTTP_201_CREATED,
     tags=["orders"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_order(
     payload: CreateOrderRequest,
@@ -239,6 +275,7 @@ async def post_order(
     "/orders/{order_id}/submit",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_submit_order(
     order_id: str,
@@ -263,6 +300,7 @@ async def post_submit_order(
     "/orders/{order_id}/fund",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_fund_order(
     order_id: str,
@@ -284,9 +322,62 @@ async def post_fund_order(
 
 
 @router.post(
+    "/orders/{order_id}/funding-intents",
+    response_model=FundingIntentRead,
+    status_code=status.HTTP_201_CREATED,
+    tags=["demo adapters"],
+)
+async def post_agent_funding_intent(
+    order_id: str,
+    payload: CreateFundingIntentRequest,
+    session: SessionDep,
+    idempotency_key: IdempotencyHeader,
+    _actor: AgentActorDep,
+) -> FundingIntentRead:
+    async def operation() -> FundingIntentRead:
+        return await create_agent_funding_intent(session, order_id, payload)
+
+    return await _idempotent(
+        session,
+        scope=f"order:{order_id}:funding-intent:create",
+        key=idempotency_key,
+        payload=payload,
+        response_type=FundingIntentRead,
+        operation=operation,
+        status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.post(
+    "/funding-intents/{intent_id}/confirm-posting",
+    response_model=FundingIntentRead,
+    tags=["demo adapters"],
+)
+async def post_confirm_agent_funding_intent(
+    intent_id: str,
+    session: SessionDep,
+    idempotency_key: IdempotencyHeader,
+    _actor: WemaOpsActorDep,
+) -> FundingIntentRead:
+    async def operation() -> FundingIntentRead:
+        return await confirm_agent_funding_posting(session, intent_id)
+
+    payload = {"intentId": intent_id, "target": "POSTED"}
+    return await _idempotent(
+        session,
+        scope=f"funding-intent:{intent_id}:confirm-posting",
+        key=idempotency_key,
+        payload=payload,
+        response_type=FundingIntentRead,
+        operation=operation,
+    )
+
+
+@router.post(
     "/orders/{order_id}/dispatch",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.SUPPLIER))],
 )
 async def post_dispatch_order(
     order_id: str,
@@ -311,6 +402,7 @@ async def post_dispatch_order(
     "/orders/{order_id}/demo-delivery-otp",
     response_model=DemoOtpResponse,
     tags=["demo adapters"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def get_demo_delivery_otp(
     order_id: str,
@@ -343,6 +435,7 @@ async def get_demo_delivery_otp(
     "/orders/{order_id}/confirm-delivery",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_confirm_delivery(
     order_id: str,
@@ -369,6 +462,7 @@ async def post_confirm_delivery(
     "/orders/{order_id}/verify",
     response_model=TradeRecordRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.WEMA_OPS))],
 )
 async def post_verify_order(
     order_id: str,
@@ -393,6 +487,7 @@ async def post_verify_order(
     "/orders/{order_id}/cancel",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_cancel_order(
     order_id: str,
@@ -417,6 +512,7 @@ async def post_cancel_order(
     "/orders/{order_id}/request-refund",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_request_refund(
     order_id: str,
@@ -441,6 +537,7 @@ async def post_request_refund(
     "/orders/{order_id}/dispute",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_dispute_order(
     order_id: str,
@@ -465,6 +562,7 @@ async def post_dispute_order(
     "/orders/{order_id}/resolve",
     response_model=OrderRead,
     tags=["order transitions"],
+    dependencies=[Depends(require_actor(ActorRole.WEMA_OPS))],
 )
 async def post_resolve_order(
     order_id: str,
@@ -498,11 +596,13 @@ async def get_pocket(merchant_id: str, session: SessionDep) -> PocketRead:
     "/merchants/{merchant_id}/pocket/settings",
     response_model=PocketRead,
     tags=["restock pocket"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 @router.put(
     "/merchants/{merchant_id}/pocket/settings",
     response_model=PocketRead,
     tags=["restock pocket"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def put_pocket_settings(
     merchant_id: str,
@@ -530,6 +630,7 @@ async def put_pocket_settings(
     "/merchants/{merchant_id}/pocket/simulate",
     response_model=PocketSimulationResponse,
     tags=["restock pocket"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_pocket_simulation(
     merchant_id: str,
@@ -543,6 +644,7 @@ async def post_pocket_simulation(
     "/merchants/{merchant_id}/pocket/release",
     response_model=PocketRead,
     tags=["restock pocket"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_pocket_release(
     merchant_id: str,
@@ -588,11 +690,102 @@ async def get_eligibility(
     return await evaluate_eligibility(session, merchant_id)
 
 
+@router.get(
+    "/merchants/{merchant_id}/open-banking",
+    response_model=OpenBankingComparisonResponse,
+    tags=["open banking sandbox"],
+    dependencies=[
+        Depends(
+            require_actor(
+                ActorRole.MERCHANT,
+                ActorRole.WEMA_OPS,
+                ActorRole.AUDITOR,
+                ActorRole.PRODUCT,
+            )
+        )
+    ],
+)
+async def get_open_banking_comparison(
+    merchant_id: str,
+    request: Request,
+    session: SessionDep,
+) -> OpenBankingComparisonResponse:
+    _require_open_banking_sandbox(request)
+    return await open_banking_comparison(session, merchant_id)
+
+
+@router.post(
+    "/merchants/{merchant_id}/open-banking/consent",
+    response_model=OpenBankingConsentRead,
+    tags=["open banking sandbox"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
+)
+async def post_open_banking_consent(
+    merchant_id: str,
+    payload: GrantOpenBankingConsentRequest,
+    request: Request,
+    session: SessionDep,
+    idempotency_key: IdempotencyHeader,
+) -> OpenBankingConsentRead:
+    _require_open_banking_sandbox(request)
+
+    async def operation() -> OpenBankingConsentRead:
+        return await grant_external_read_consent(
+            session,
+            merchant_id,
+            payload,
+            idempotency_key=idempotency_key,
+        )
+
+    return await _idempotent(
+        session,
+        scope=f"merchant:{merchant_id}:open-banking-consent:grant",
+        key=idempotency_key,
+        payload=payload,
+        response_type=OpenBankingConsentRead,
+        operation=operation,
+    )
+
+
+@router.post(
+    "/merchants/{merchant_id}/open-banking/consent/revoke",
+    response_model=OpenBankingConsentRead,
+    tags=["open banking sandbox"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
+)
+async def post_revoke_open_banking_consent(
+    merchant_id: str,
+    payload: RevokeOpenBankingConsentRequest,
+    request: Request,
+    session: SessionDep,
+    idempotency_key: IdempotencyHeader,
+) -> OpenBankingConsentRead:
+    _require_open_banking_sandbox(request)
+
+    async def operation() -> OpenBankingConsentRead:
+        return await revoke_external_read_consent(
+            session,
+            merchant_id,
+            payload,
+            idempotency_key=idempotency_key,
+        )
+
+    return await _idempotent(
+        session,
+        scope=f"merchant:{merchant_id}:open-banking-consent:revoke",
+        key=idempotency_key,
+        payload=payload,
+        response_type=OpenBankingConsentRead,
+        operation=operation,
+    )
+
+
 @router.post(
     "/orders/{order_id}/credit-offers",
     response_model=CreditOfferRead,
     status_code=status.HTTP_201_CREATED,
     tags=["finance"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_credit_offer(
     order_id: str,
@@ -634,6 +827,7 @@ async def get_credit_offer(
     "/credit-offers/{offer_id}/accept",
     response_model=CreditOfferRead,
     tags=["finance"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_accept_credit_offer(
     offer_id: str,
@@ -642,7 +836,11 @@ async def post_accept_credit_offer(
     idempotency_key: IdempotencyHeader,
 ) -> CreditOfferRead:
     async def operation() -> CreditOfferRead:
-        offer = await accept_credit_offer(session, offer_id)
+        offer = await accept_credit_offer(
+            session,
+            offer_id,
+            payload.authorization_reference,
+        )
         return credit_offer_to_read(offer, include_supplier_payment=True)
 
     return await _idempotent(
@@ -659,6 +857,7 @@ async def post_accept_credit_offer(
     "/offers/{offer_id}/accept",
     response_model=EligibilityDecision,
     tags=["finance"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_frontend_accept_offer(
     offer_id: str,
@@ -674,7 +873,16 @@ async def post_frontend_accept_offer(
                 "OFFER_MERCHANT_MISMATCH",
                 "The offer does not belong to this demo merchant.",
             )
-        await accept_credit_offer(session, offer_id)
+        if payload.authorization_reference is None:
+            raise DomainConflict(
+                "REPAYMENT_MANDATE_REQUIRED",
+                "A separate repayment mandate reference is required.",
+            )
+        await accept_credit_offer(
+            session,
+            offer_id,
+            payload.authorization_reference,
+        )
         return await evaluate_eligibility(session, merchant.id)
 
     return await _idempotent(
@@ -691,6 +899,7 @@ async def post_frontend_accept_offer(
     "/offers/{offer_id}/decline",
     response_model=EligibilityDecision,
     tags=["finance"],
+    dependencies=[Depends(require_actor(ActorRole.MERCHANT))],
 )
 async def post_frontend_decline_offer(
     offer_id: str,
@@ -724,6 +933,7 @@ async def post_frontend_decline_offer(
     response_model=ReceiptRead,
     status_code=status.HTTP_201_CREATED,
     tags=["receipts"],
+    dependencies=[Depends(require_actor(ActorRole.WEMA_OPS))],
 )
 async def post_business_receipt(
     payload: CreateReceiptRequest,
@@ -757,6 +967,7 @@ async def get_receipt(receipt_id: str, session: SessionDep) -> ReceiptRead:
     "/receipts/{receipt_id}/reverse",
     response_model=ReceiptRead,
     tags=["receipts"],
+    dependencies=[Depends(require_actor(ActorRole.WEMA_OPS))],
 )
 async def post_reverse_receipt(
     receipt_id: str,
@@ -783,6 +994,15 @@ async def post_reverse_receipt(
     "/operations/summary",
     response_model=OperationsDashboard,
     tags=["operations"],
+    dependencies=[
+        Depends(
+            require_actor(
+                ActorRole.WEMA_OPS,
+                ActorRole.AUDITOR,
+                ActorRole.PRODUCT,
+            )
+        )
+    ],
 )
 async def get_operations_summary(
     session: SessionDep,
@@ -794,6 +1014,15 @@ async def get_operations_summary(
     "/operations/dashboard",
     response_model=OperationsDashboard,
     tags=["operations"],
+    dependencies=[
+        Depends(
+            require_actor(
+                ActorRole.WEMA_OPS,
+                ActorRole.AUDITOR,
+                ActorRole.PRODUCT,
+            )
+        )
+    ],
 )
 async def get_operations_dashboard_alias(
     session: SessionDep,
@@ -805,6 +1034,7 @@ async def get_operations_dashboard_alias(
     "/operations/alerts/{alert_id}/resolve",
     response_model=OperationsDashboard,
     tags=["operations"],
+    dependencies=[Depends(require_actor(ActorRole.WEMA_OPS))],
 )
 async def post_resolve_alert(
     alert_id: str,

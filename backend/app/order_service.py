@@ -88,6 +88,7 @@ async def create_order(
     )
 
     subtotal_kobo = 0
+    catalogue_savings_kobo = 0
     order_lines: list[OrderLine] = []
     for requested in payload.items:
         item = items_by_id[requested.sku_id]
@@ -116,6 +117,11 @@ async def create_order(
             )
         line_total_kobo = item.unit_price_kobo * requested.quantity
         subtotal_kobo += line_total_kobo
+        if item.previous_price_kobo is not None:
+            catalogue_savings_kobo += (
+                max(item.previous_price_kobo - item.unit_price_kobo, 0)
+                * requested.quantity
+            )
         order_lines.append(
             OrderLine(
                 id=_new_id("line"),
@@ -137,7 +143,7 @@ async def create_order(
     delivery_fee_kobo = (
         kobo(2_500) if payload.fulfillment_method == "cluster_delivery" else 0
     )
-    group_savings_kobo = subtotal_kobo * 2 // 100 if len(order_lines) >= 2 else 0
+    group_savings_kobo = catalogue_savings_kobo
     created_at = now_utc()
     short_id = uuid.uuid4().hex[:8].upper()
     order = Order(

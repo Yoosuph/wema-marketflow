@@ -71,17 +71,22 @@ export function OverviewView() {
         <div>
           <StatusBadge
             label={
-              profile?.licenceStatus
+              !profile
+                ? "Verification unavailable"
+                : profile.licenceStatus
                 ? profile.licenceStatus === "verified"
                   ? "Licence verified"
                   : "Licence review"
-                : profile?.kycStatus === "verified"
+                : profile.kycStatus === "verified"
                   ? "KYC verified"
                   : "KYC review"
             }
             tone={
-              profile?.licenceStatus === "verified" ||
-              (!profile?.licenceStatus && profile?.kycStatus === "verified")
+              !profile
+                ? "neutral"
+                : profile.licenceStatus === "verified" ||
+                    (!profile.licenceStatus &&
+                      profile.kycStatus === "verified")
                 ? "success"
                 : "warning"
             }
@@ -168,7 +173,7 @@ export function OverviewView() {
             <TrendingUp aria-hidden="true" />
           </span>
           <div>
-            <span>Cluster savings</span>
+            <span>Recorded catalogue savings</span>
             <strong>{formatMoney(data.monthlyStats.groupSavings)}</strong>
           </div>
         </article>
@@ -187,7 +192,7 @@ export function OverviewView() {
         <section className="flat-section">
           <SectionHeading
             title="Active order"
-            description="Supplier settlement remains held until you confirm delivery."
+            description="Supplier payment stays on hold until delivery is confirmed and the evidence is verified."
             action={
               <IconLink label="All orders" onClick={() => navigate("orders")} />
             }

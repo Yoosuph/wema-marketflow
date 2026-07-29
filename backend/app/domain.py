@@ -174,9 +174,7 @@ def allocate_qualifying_receipt(
     movable_kobo -= repayment_kobo
 
     reserve_target = (
-        max(receipt_kobo - repayment_kobo, 0) * reserve_percentage // 100
-        if reserve_enabled
-        else 0
+        receipt_kobo * reserve_percentage // 100 if reserve_enabled else 0
     )
     reserve_kobo = min(
         reserve_target,

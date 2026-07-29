@@ -179,7 +179,7 @@ export function PocketView() {
         <section className="flat-section pocket-goal">
           <SectionHeading
             title={pocket.goal.label}
-            description="Your target guides reserves; it does not lock your principal."
+            description="Your target guides reserves; it does not lock your saved money."
             action={
               <SimulationTag
                 mode={pocket.meta.mode}
@@ -390,7 +390,7 @@ export function PocketView() {
         </div>
         <div>
           <ShieldCheck aria-hidden="true" />
-          <strong>Your principal remains yours</strong>
+          <strong>Your saved money remains yours</strong>
           <span>Available funds can be released for an emergency.</span>
         </div>
       </section>
@@ -482,4 +482,3 @@ export function PocketView() {
     </div>
   );
 }
-

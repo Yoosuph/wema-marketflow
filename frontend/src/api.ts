@@ -9,18 +9,24 @@ import {
   demoProfile
 } from "./demoData";
 import type {
+  ActorRole,
   CatalogueResponse,
+  CreateReceiptPayload,
   CreateOrderPayload,
   CreditOffer,
   DemoOtpResponse,
   FinanceResponse,
+  FundingIntent,
   FundOrderPayload,
   MerchantProfile,
+  OpenBankingComparison,
+  OpenBankingConsent,
   OperationsDashboard,
   Order,
   Overview,
   Pocket,
   ReleasePocketPayload,
+  ReceiptRecord,
   TradeRecord,
   UpdatePocketSettingsPayload
 } from "./types";
@@ -32,6 +38,7 @@ const MERCHANT_ID =
   import.meta.env.VITE_MERCHANT_ID?.trim() || "mer_amara";
 const API_TOKEN = import.meta.env.VITE_API_TOKEN?.trim();
 const PREVIEW_STORAGE_KEY = "marketflow:preview-enabled";
+const ACTOR_ROLE_STORAGE_KEY = "marketflow:actor-role";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -68,6 +75,13 @@ const envPreview = import.meta.env.VITE_ENABLE_PREVIEW === "true";
 export const apiRuntime = {
   baseUrl: API_BASE_URL,
   merchantId: MERCHANT_ID,
+  get actorRole(): ActorRole {
+    if (!hasWindow) return "merchant";
+    const stored = window.localStorage.getItem(ACTOR_ROLE_STORAGE_KEY);
+    return ["merchant", "agent", "supplier", "wema_ops"].includes(stored ?? "")
+      ? (stored as ActorRole)
+      : "merchant";
+  },
   get previewEnabled() {
     return (
       envPreview ||
@@ -113,6 +127,7 @@ async function request<T>(path: string, options: RequestOptions = {}) {
 
   headers.set("Accept", "application/json");
   headers.set("X-Merchant-ID", MERCHANT_ID);
+  headers.set("X-Actor-Role", apiRuntime.actorRole);
   if (API_TOKEN) headers.set("Authorization", `Bearer ${API_TOKEN}`);
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (method !== "GET" && method !== "HEAD") {
@@ -183,6 +198,25 @@ let previewOrders = structuredClone(demoOrders);
 let previewPocket = structuredClone(demoPocket);
 let previewFinance = structuredClone(demoFinance);
 let previewOperations = structuredClone(demoOperations);
+const previewReceipts = new Map<string, ReceiptRecord>();
+const previewFundingIntents = new Map<string, FundingIntent>();
+const emptyPreviewOpenBankingConsent = (): OpenBankingConsent => ({
+  id: "obc_preview",
+  merchantId: MERCHANT_ID,
+  consentType: "EXTERNAL_DATA_READ",
+  purpose: "affordability_read_only",
+  status: "not_requested",
+  version: 0,
+  debitAuthority: false,
+  grantedAt: null,
+  revokedAt: null,
+  events: [],
+  meta: {
+    ...demoMeta,
+    source: "optional_future_open_banking_sandbox"
+  }
+});
+let previewOpenBankingConsent = emptyPreviewOpenBankingConsent();
 
 async function preview<T>(factory: () => T, milliseconds?: number) {
   await wait(milliseconds);
@@ -293,9 +327,19 @@ const previewApi = {
       };
     });
     const subtotal = selected.reduce((sum, item) => sum + item.lineTotal, 0);
-    const groupSavings = Math.round(subtotal * 0.025);
+    const groupSavings = payload.items.reduce((sum, line) => {
+      const item = demoCatalogue.items.find(
+        (candidate) => candidate.id === line.skuId
+      );
+      if (!item) return sum;
+      return (
+        sum +
+        Math.max((item.previousPrice ?? item.unitPrice) - item.unitPrice, 0) *
+          line.quantity
+      );
+    }, 0);
     const deliveryFee =
-      payload.fulfillmentMethod === "cluster_delivery" ? 1_500 : 0;
+      payload.fulfillmentMethod === "cluster_delivery" ? 2_500 : 0;
     const total = subtotal + deliveryFee - groupSavings;
     const supplier =
       demoCatalogue.suppliers.find(
@@ -436,6 +480,92 @@ const previewApi = {
       }
     );
   },
+  createAgentFundingIntent: async (
+    orderId: string,
+    payload: { agentId: string; amount: number }
+  ) => {
+    await wait(520);
+    const { order } = requirePreviewOrder(orderId);
+    if (order.status !== "AWAITING_FUNDING") {
+      throw new ApiError(
+        "The order is not waiting for independently posted funds.",
+        409,
+        "order_not_awaiting_funding"
+      );
+    }
+    if (payload.amount !== order.totals.total) {
+      throw new ApiError(
+        "The cash intent must match the exact frozen order total.",
+        422,
+        "funding_intent_amount_mismatch"
+      );
+    }
+    const existing = [...previewFundingIntents.values()].find(
+      (intent) => intent.orderId === orderId
+    );
+    if (existing) return structuredClone(existing);
+
+    const intent: FundingIntent = {
+      id: `funding_intent_${crypto.randomUUID()}`,
+      reference: `CFI-${String(Date.now()).slice(-8)}`,
+      orderId,
+      orderReference: order.reference,
+      agentId: payload.agentId,
+      agentName: "Oyingbo Wema Agent 01",
+      amount: payload.amount,
+      status: "POSTING_PENDING",
+      postingReference: null,
+      createdAt: new Date().toISOString(),
+      postedAt: null,
+      customerMessage:
+        "Cash intent recorded. The order is not paid until Wema independently confirms posting.",
+      meta: {
+        ...demoMeta,
+        source: "simulated_agent_cash_intent"
+      }
+    };
+    previewFundingIntents.set(intent.id, intent);
+    return structuredClone(intent);
+  },
+  confirmAgentFundingIntent: async (intentId: string) => {
+    await wait(620);
+    const intent = previewFundingIntents.get(intentId);
+    if (!intent) {
+      throw new ApiError(
+        "The agent cash intent was not found.",
+        404,
+        "funding_intent_not_found"
+      );
+    }
+    if (intent.status === "POSTED") return structuredClone(intent);
+
+    advancePreviewOrder(
+      intent.orderId,
+      "AWAITING_FUNDING",
+      "FUNDED",
+      "Wema cash posting confirmed",
+      "An independent simulated core posting created the exact internal order hold.",
+      {
+        funding: {
+          pocketAmount: 0,
+          settlementAmount: intent.amount,
+          topUpAmount: 0,
+          shortfall: 0
+        }
+      }
+    );
+    const postedAt = new Date().toISOString();
+    const posted: FundingIntent = {
+      ...intent,
+      status: "POSTED",
+      postingReference: `CORE-CASH-${String(Date.now()).slice(-8)}`,
+      postedAt,
+      customerMessage:
+        "Wema posting confirmed. The exact order amount is now held for supplier settlement after delivery."
+    };
+    previewFundingIntents.set(intentId, posted);
+    return structuredClone(posted);
+  },
   dispatchOrder: async (orderId: string) => {
     await wait(520);
     return advancePreviewOrder(
@@ -488,12 +618,28 @@ const previewApi = {
   },
   verifyOrder: async (orderId: string) => {
     await wait(620);
+    const { order } = requirePreviewOrder(orderId);
     return advancePreviewOrder(
       orderId,
       "DELIVERED",
       "VERIFIED",
       "Trade record verified",
-      "Invoice, settlement and delivery evidence are all present."
+      "Invoice, settlement and delivery evidence are all present.",
+      {
+        tradeRecord: {
+          id: `trade_preview_${crypto.randomUUID()}`,
+          orderId,
+          invoiceReference: `INV-${order.reference}`,
+          settlementReference: `NIP-DEMO-${order.reference}`,
+          deliveryReference: `DLV-${order.reference}`,
+          verifiedAt: new Date().toISOString(),
+          evidence: ["invoice", "settlement", "delivery"],
+          meta: {
+            ...demoMeta,
+            source: "simulated_trade_record"
+          }
+        }
+      }
     );
   },
   getPocket: () => preview(() => previewPocket),
@@ -525,6 +671,106 @@ const previewApi = {
     return structuredClone(previewPocket);
   },
   getFinance: () => preview(() => previewFinance),
+  getOpenBankingComparison: () =>
+    preview((): OpenBankingComparison => {
+      const active = previewOpenBankingConsent.status === "active";
+      const wemaOnlyLimit = previewFinance.eligibility.limitAmount;
+      const obligation = active ? 8_000 : null;
+      const afterLimit =
+        obligation === null ? null : Math.max(wemaOnlyLimit - obligation, 0);
+      return {
+        consent: previewOpenBankingConsent,
+        comparisonAvailable: active,
+        externalDataStatus: active ? "synthetic_available" : "unavailable",
+        wemaOnlyLimit,
+        syntheticMonthlyExternalDebtObligation: obligation,
+        beforeLimit: active ? wemaOnlyLimit : null,
+        afterLimit,
+        reduction:
+          afterLimit === null ? null : Math.max(wemaOnlyLimit - afterLimit, 0),
+        reason:
+          afterLimit === null
+            ? null
+            : afterLimit < wemaOnlyLimit
+              ? "LIMITED_BY_EXTERNAL_OBLIGATIONS"
+              : "EXTERNAL_OBLIGATION_NO_LIMIT_CHANGE",
+        debitAuthority: false,
+        primaryEligibilityUnchanged: true,
+        notice:
+          "Optional future Open Banking sandbox comparison using synthetic external obligations. It is not a production connection, payment instruction, repayment mandate or debit authority.",
+        meta: {
+          ...demoMeta,
+          source: "optional_future_open_banking_sandbox"
+        }
+      };
+    }, 480),
+  grantOpenBankingConsent: async () => {
+    await wait(620);
+    if (previewOpenBankingConsent.status === "revoked") {
+      throw new ApiError(
+        "The prior consent was revoked. A new versioned consent flow is required.",
+        409,
+        "open_banking_consent_revoked"
+      );
+    }
+    if (previewOpenBankingConsent.status !== "active") {
+      const occurredAt = new Date().toISOString();
+      const evidenceReference = `DEMO-OB-${crypto.randomUUID()}`;
+      previewOpenBankingConsent = {
+        ...previewOpenBankingConsent,
+        status: "active",
+        version: previewOpenBankingConsent.version + 1,
+        grantedAt: occurredAt,
+        events: [
+          ...previewOpenBankingConsent.events,
+          {
+            id: crypto.randomUUID(),
+            eventType: "EXTERNAL_DATA_READ_GRANTED",
+            previousStatus: "not_requested",
+            newStatus: "active",
+            purpose: "affordability_read_only",
+            idempotencyKey: crypto.randomUUID(),
+            evidenceReference,
+            reason: null,
+            occurredAt
+          }
+        ]
+      };
+    }
+    return structuredClone(previewOpenBankingConsent);
+  },
+  revokeOpenBankingConsent: async () => {
+    await wait(520);
+    if (previewOpenBankingConsent.status !== "active") {
+      throw new ApiError(
+        "No active read-only consent is available to revoke.",
+        409,
+        "open_banking_consent_not_active"
+      );
+    }
+    const occurredAt = new Date().toISOString();
+    previewOpenBankingConsent = {
+      ...previewOpenBankingConsent,
+      status: "revoked",
+      version: previewOpenBankingConsent.version + 1,
+      revokedAt: occurredAt,
+      events: [
+        ...previewOpenBankingConsent.events,
+        {
+          id: crypto.randomUUID(),
+          eventType: "EXTERNAL_DATA_READ_REVOKED",
+          previousStatus: "active",
+          newStatus: "revoked",
+          purpose: "affordability_read_only",
+          idempotencyKey: crypto.randomUUID(),
+          evidenceReference: null,
+          reason: "Merchant withdrew synthetic read consent",
+          occurredAt
+        }
+      ]
+    };
+    return structuredClone(previewOpenBankingConsent);
+  },
   prepareTopUp: async (
     orderId: string,
     orderTotal: number
@@ -566,6 +812,9 @@ const previewApi = {
         ...previewFinance.eligibility,
         status: "OFFERED",
         offerId,
+        offerOrderId: orderId,
+        orderTotal,
+        pocketContribution,
         proposedPrincipal: principal,
         feeAmount: fee,
         totalRepayment: principal + fee,
@@ -580,6 +829,8 @@ const previewApi = {
       orderId,
       supplierId: order.supplierId,
       supplierName: order.supplierName,
+      orderTotal,
+      pocketContribution,
       status: "OFFERED",
       principal,
       fee,
@@ -613,7 +864,9 @@ const previewApi = {
       eligibility: {
         ...previewFinance.eligibility,
         status: "ACCEPTED",
-        facilityReference: `MF-TOPUP-${String(Date.now()).slice(-5)}`
+        facilityReference: `MF-TOPUP-${String(Date.now()).slice(-5)}`,
+        repaymentMandateStatus: "active",
+        repaymentMandateReference: `DEMO-MANDATE-${crypto.randomUUID()}`
       }
     };
     return structuredClone(previewFinance);
@@ -636,6 +889,157 @@ const previewApi = {
     };
     return structuredClone(previewFinance.eligibility);
   },
+  postReceipt: async (payload: CreateReceiptPayload) => {
+    await wait(560);
+    const qualifying =
+      payload.source === "wema_settlement" && payload.businessPurpose;
+    const active = ["ACTIVE", "PAST_DUE"].includes(
+      previewFinance.eligibility.status
+    );
+    const repayment = qualifying && active
+      ? Math.min(
+          Math.floor(
+            (payload.amount *
+              previewFinance.eligibility.receiptRepaymentPercentage) /
+              100
+          ),
+          Math.max(
+            previewFinance.eligibility.totalRepayment -
+              previewFinance.repayments.reduce(
+                (sum, item) => sum + item.amount,
+                0
+              ),
+            0
+          )
+        )
+      : 0;
+    const reserve = qualifying ? Math.floor(payload.amount * 0.03) : 0;
+    const now = new Date().toISOString();
+    const receipt: ReceiptRecord = {
+      id: `receipt_preview_${Date.now()}`,
+      reference: `RCPT-${String(Date.now()).slice(-8)}`,
+      merchantId: apiRuntime.merchantId,
+      externalReference: payload.externalReference,
+      amount: payload.amount,
+      source: payload.source,
+      businessPurpose: payload.businessPurpose,
+      qualifying,
+      status: "posted",
+      allocation: {
+        repayment,
+        reserve,
+        settlementNet: payload.amount - repayment - reserve
+      },
+      facilityReference: active
+        ? previewFinance.eligibility.facilityReference
+        : null,
+      postedAt: now,
+      reversedAt: null,
+      reversalReason: null,
+      meta: demoMeta
+    };
+    previewReceipts.set(receipt.id, receipt);
+    previewFinance = {
+      ...previewFinance,
+      eligibility: {
+        ...previewFinance.eligibility,
+        status:
+          active &&
+          repayment > 0 &&
+          repayment >=
+            Math.max(
+              previewFinance.eligibility.totalRepayment -
+                previewFinance.repayments.reduce(
+                  (sum, item) => sum + item.amount,
+                  0
+                ),
+              0
+            )
+            ? "REPAID"
+            : previewFinance.eligibility.status
+      },
+      transactions: [
+        {
+          id: `${receipt.id}_deposit`,
+          reference: receipt.reference,
+          type: "DEPOSIT",
+          direction: "credit",
+          amount: payload.amount,
+          description: qualifying
+            ? "Qualifying Wema business receipt (simulated)"
+            : "Protected non-business receipt (simulated)",
+          channel: `simulated_${payload.source}`,
+          status: "posted",
+          occurredAt: now
+        },
+        ...previewFinance.transactions
+      ],
+      repayments:
+        repayment > 0
+          ? [
+              {
+                id: `${receipt.id}_repayment`,
+                reference: `RPY-${String(Date.now()).slice(-6)}`,
+                facilityReference:
+                  previewFinance.eligibility.facilityReference ??
+                  "FAC-DEMO-PREVIEW",
+                amount: repayment,
+                principalAmount: repayment,
+                feeAmount: 0,
+                source: "Qualifying business receipt",
+                status: "posted",
+                occurredAt: now
+              },
+              ...previewFinance.repayments
+            ]
+          : previewFinance.repayments
+    };
+    return structuredClone(receipt);
+  },
+  reverseReceipt: async (receiptId: string) => {
+    await wait(520);
+    const original = previewReceipts.get(receiptId);
+    if (!original) {
+      throw new ApiError(
+        "Only a receipt posted in this preview session can be reversed.",
+        404,
+        "receipt_not_found"
+      );
+    }
+    if (original.status === "reversed") return structuredClone(original);
+    const reversed: ReceiptRecord = {
+      ...original,
+      status: "reversed",
+      reversedAt: new Date().toISOString(),
+      reversalReason: "Demonstration upstream payment reversal"
+    };
+    previewReceipts.set(receiptId, reversed);
+    previewFinance = {
+      ...previewFinance,
+      eligibility: {
+        ...previewFinance.eligibility,
+        status:
+          previewFinance.eligibility.status === "REPAID"
+            ? "ACTIVE"
+            : previewFinance.eligibility.status
+      },
+      transactions: [
+        {
+          id: `${receiptId}_reversal`,
+          reference: `REV-${original.reference}`,
+          type: "REVERSAL",
+          direction: "debit",
+          amount: original.amount,
+          description: `Exact reversal of ${original.reference}`,
+          channel: "simulated_wema_core_reversal",
+          status: "posted",
+          occurredAt: reversed.reversedAt ?? new Date().toISOString()
+        },
+        ...previewFinance.transactions
+      ]
+    };
+    return structuredClone(reversed);
+  },
   getOperations: () => preview(() => previewOperations, 560),
   resolveAlert: async (alertId: string) => {
     await wait(520);
@@ -648,6 +1052,20 @@ const previewApi = {
       )
     };
     return structuredClone(previewOperations);
+  },
+  resetDemo: async () => {
+    await wait(350);
+    previewOrders = structuredClone(demoOrders);
+    previewPocket = structuredClone(demoPocket);
+    previewFinance = structuredClone(demoFinance);
+    previewOperations = structuredClone(demoOperations);
+    previewOpenBankingConsent = emptyPreviewOpenBankingConsent();
+    previewReceipts.clear();
+    previewFundingIntents.clear();
+    return {
+      status: "reset" as const,
+      message: "Preview data was restored."
+    };
   }
 };
 
@@ -721,6 +1139,27 @@ export const api = {
         }),
       () => previewApi.fundOrder(orderId, payload)
     ),
+  createAgentFundingIntent: (
+    orderId: string,
+    payload: { agentId: string; amount: number }
+  ) =>
+    select(
+      () =>
+        request<FundingIntent>(`/orders/${orderId}/funding-intents`, {
+          method: "POST",
+          body: payload
+        }),
+      () => previewApi.createAgentFundingIntent(orderId, payload)
+    ),
+  confirmAgentFundingIntent: (intentId: string) =>
+    select(
+      () =>
+        request<FundingIntent>(
+          `/funding-intents/${intentId}/confirm-posting`,
+          { method: "POST", body: {} }
+        ),
+      () => previewApi.confirmAgentFundingIntent(intentId)
+    ),
   dispatchOrder: (orderId: string) =>
     select(
       () =>
@@ -785,6 +1224,44 @@ export const api = {
       () => request<FinanceResponse>(`/merchants/${MERCHANT_ID}/finance`),
       previewApi.getFinance
     ),
+  getOpenBankingComparison: () =>
+    select(
+      () =>
+        request<OpenBankingComparison>(
+          `/merchants/${MERCHANT_ID}/open-banking`
+        ),
+      previewApi.getOpenBankingComparison
+    ),
+  grantOpenBankingConsent: () =>
+    select(
+      () =>
+        request<OpenBankingConsent>(
+          `/merchants/${MERCHANT_ID}/open-banking/consent`,
+          {
+            method: "POST",
+            body: {
+              purpose: "affordability_read_only",
+              acceptConsent: true,
+              authorizationReference: `DEMO-OB-${crypto.randomUUID()}`
+            }
+          }
+        ),
+      previewApi.grantOpenBankingConsent
+    ),
+  revokeOpenBankingConsent: () =>
+    select(
+      () =>
+        request<OpenBankingConsent>(
+          `/merchants/${MERCHANT_ID}/open-banking/consent/revoke`,
+          {
+            method: "POST",
+            body: {
+              reason: "Merchant withdrew synthetic read consent"
+            }
+          }
+        ),
+      previewApi.revokeOpenBankingConsent
+    ),
   prepareTopUp: (orderId: string, orderTotal: number) =>
     select(
       async () => {
@@ -846,6 +1323,24 @@ export const api = {
         ),
       () => previewApi.declineOffer(offerId)
     ),
+  postReceipt: (payload: CreateReceiptPayload) =>
+    select(
+      () =>
+        request<ReceiptRecord>("/receipts", {
+          method: "POST",
+          body: { merchantId: MERCHANT_ID, ...payload }
+        }),
+      () => previewApi.postReceipt(payload)
+    ),
+  reverseReceipt: (receiptId: string) =>
+    select(
+      () =>
+        request<ReceiptRecord>(`/receipts/${receiptId}/reverse`, {
+          method: "POST",
+          body: { reason: "Demonstration upstream payment reversal" }
+        }),
+      () => previewApi.reverseReceipt(receiptId)
+    ),
   getOperations: () =>
     select(
       () => request<OperationsDashboard>("/operations/summary"),
@@ -859,5 +1354,14 @@ export const api = {
           { method: "POST" }
         ),
       () => previewApi.resolveAlert(alertId)
+    ),
+  resetDemo: () =>
+    select(
+      () =>
+        request<{ status: "reset"; message: string }>("/demo/reset", {
+          method: "POST",
+          body: {}
+        }),
+      previewApi.resetDemo
     )
 };

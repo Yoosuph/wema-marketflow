@@ -1,18 +1,21 @@
-import { CheckCircle2, CircleAlert, X } from "lucide-react";
+import { CheckCircle2, CircleAlert, ShieldCheck, X } from "lucide-react";
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from "react";
-import { api } from "./api";
+import { api, apiRuntime } from "./api";
 import { Shell, routes, type RouteKey } from "./components/Shell";
 import { useResource } from "./hooks";
-import type { MerchantProfile } from "./types";
+import type { ActorRole, MerchantProfile } from "./types";
 import { CatalogueView } from "./views/CatalogueView";
+import { ChannelsView } from "./views/ChannelsView";
 import { FinanceView } from "./views/FinanceView";
+import { OpenBankingView } from "./views/OpenBankingView";
 import { OperationsView } from "./views/OperationsView";
 import { OrdersView } from "./views/OrdersView";
 import { OverviewView } from "./views/OverviewView";
@@ -23,6 +26,7 @@ interface ToastMessage {
   tone: "success" | "error";
   title: string;
   detail?: string;
+  exiting?: boolean;
 }
 
 interface AppContextValue {
@@ -32,6 +36,8 @@ interface AppContextValue {
     options?: { tone?: "success" | "error"; detail?: string }
   ) => void;
   profile: MerchantProfile | null;
+  actorRole: ActorRole;
+  setActorRole: (role: ActorRole) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -52,7 +58,16 @@ function routeFromHash(): RouteKey {
 export default function App() {
   const [route, setRoute] = useState<RouteKey>(routeFromHash);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastTimers = useRef(new Map<number, number>());
   const profile = useResource(api.getProfile, []);
+  const [actorRole, setActorRoleState] = useState<ActorRole>(
+    () => apiRuntime.actorRole
+  );
+
+  const setActorRole = useCallback((nextRole: ActorRole) => {
+    window.localStorage.setItem("marketflow:actor-role", nextRole);
+    setActorRoleState(nextRole);
+  }, []);
 
   useEffect(() => {
     const update = () => setRoute(routeFromHash());
@@ -66,12 +81,46 @@ export default function App() {
     } else {
       setRoute(next);
     }
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+    window.scrollTo({
+      top: 0,
+      behavior: reducedMotion ? "auto" : "smooth"
+    });
   }, []);
 
   const removeToast = useCallback((id: number) => {
+    const timer = toastTimers.current.get(id);
+    if (timer) window.clearTimeout(timer);
+    toastTimers.current.delete(id);
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
+
+  const dismissToast = useCallback(
+    (id: number) => {
+      const timer = toastTimers.current.get(id);
+      if (timer) window.clearTimeout(timer);
+      setToasts((current) =>
+        current.map((toast) =>
+          toast.id === id ? { ...toast, exiting: true } : toast
+        )
+      );
+      const exitTimer = window.setTimeout(() => removeToast(id), 180);
+      toastTimers.current.set(id, exitTimer);
+    },
+    [removeToast]
+  );
+
+  const scheduleToast = useCallback(
+    (id: number, delay = 4_500) => {
+      const current = toastTimers.current.get(id);
+      if (current) window.clearTimeout(current);
+      const timer = window.setTimeout(() => dismissToast(id), delay);
+      toastTimers.current.set(id, timer);
+    },
+    [dismissToast]
+  );
 
   const notify = useCallback(
     (
@@ -79,36 +128,90 @@ export default function App() {
       options: { tone?: "success" | "error"; detail?: string } = {}
     ) => {
       const id = Date.now();
-      setToasts((current) => [
-        ...current,
-        {
-          id,
-          tone: options.tone ?? "success",
-          title,
-          detail: options.detail
-        }
-      ]);
-      window.setTimeout(() => removeToast(id), 4_500);
+      setToasts((current) =>
+        [
+          ...current,
+          {
+            id,
+            tone: options.tone ?? "success",
+            title,
+            detail: options.detail
+          }
+        ].slice(-4)
+      );
+      scheduleToast(id);
     },
-    [removeToast]
+    [scheduleToast]
+  );
+
+  const resetDemo = useCallback(async () => {
+    try {
+      await api.resetDemo();
+      window.location.hash = "/overview";
+      window.location.reload();
+    } catch (error) {
+      notify("Demo reset failed", {
+        tone: "error",
+        detail:
+          error instanceof Error
+            ? error.message
+            : "The seeded demo could not be restored."
+      });
+    }
+  }, [notify]);
+
+  useEffect(
+    () => () => {
+      toastTimers.current.forEach((timer) => window.clearTimeout(timer));
+      toastTimers.current.clear();
+    },
+    []
   );
 
   const context = useMemo(
     () => ({
       navigate,
       notify,
-      profile: profile.data
+      profile: profile.data,
+      actorRole,
+      setActorRole
     }),
-    [navigate, notify, profile.data]
+    [actorRole, navigate, notify, profile.data, setActorRole]
   );
 
   const view = {
     overview: <OverviewView />,
     catalogue: <CatalogueView />,
     orders: <OrdersView />,
+    channels: <ChannelsView />,
     pocket: <PocketView />,
     finance: <FinanceView />,
-    operations: <OperationsView />
+    open_banking: <OpenBankingView />,
+    operations:
+      actorRole === "wema_ops" ? (
+        <OperationsView />
+      ) : (
+        <section className="permission-gate">
+          <span className="permission-gate-icon">
+            <ShieldCheck aria-hidden="true" />
+          </span>
+          <div>
+            <span className="eyebrow">Restricted demo workspace</span>
+            <h2>Wema operations access required</h2>
+            <p>
+              Reconciliation, settlement exceptions and alert resolution are
+              separated from merchant, agent and supplier controls.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => setActorRole("wema_ops")}
+          >
+            Switch to Kemi, Wema operations
+          </button>
+        </section>
+      )
   }[route];
 
   return (
@@ -117,12 +220,37 @@ export default function App() {
         activeRoute={route}
         onNavigate={navigate}
         profile={profile.data}
+        profileError={profile.error}
+        onRetryProfile={() => void profile.reload()}
+        onResetDemo={resetDemo}
+        actorRole={actorRole}
+        onActorRoleChange={setActorRole}
       >
-        {view}
+        <div className="route-stage" key={route}>
+          {view}
+        </div>
       </Shell>
       <div className="toast-region" aria-live="polite" aria-atomic="true">
         {toasts.map((toast) => (
-          <div className={`toast toast-${toast.tone}`} key={toast.id}>
+          <div
+            className={`toast toast-${toast.tone}${
+              toast.exiting ? " is-leaving" : ""
+            }`}
+            key={toast.id}
+            role={toast.tone === "error" ? "alert" : "status"}
+            onMouseEnter={() => {
+              const timer = toastTimers.current.get(toast.id);
+              if (timer) window.clearTimeout(timer);
+              toastTimers.current.delete(toast.id);
+            }}
+            onMouseLeave={() => scheduleToast(toast.id, 2_000)}
+            onFocus={() => {
+              const timer = toastTimers.current.get(toast.id);
+              if (timer) window.clearTimeout(timer);
+              toastTimers.current.delete(toast.id);
+            }}
+            onBlur={() => scheduleToast(toast.id, 2_000)}
+          >
             {toast.tone === "success" ? (
               <CheckCircle2 aria-hidden="true" />
             ) : (
@@ -134,7 +262,7 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() => removeToast(toast.id)}
+              onClick={() => dismissToast(toast.id)}
               aria-label="Dismiss notification"
             >
               <X size={17} aria-hidden="true" />
@@ -145,4 +273,3 @@ export default function App() {
     </AppContext.Provider>
   );
 }
-

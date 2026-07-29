@@ -10,11 +10,21 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from tests import test_domain
 from tests.test_api import MarketFlowApiTests
+from tests.test_funding_intent import FundingIntentTests
+from tests.test_open_banking import OpenBankingSandboxTests
 
 
 def main() -> int:
     suite = unittest.TestSuite(
-        [MarketFlowApiTests("test_api_journeys")]
+        [
+            MarketFlowApiTests("test_api_journeys"),
+            FundingIntentTests(
+                "test_agent_intent_requires_independent_posting"
+            ),
+            OpenBankingSandboxTests(
+                "test_consent_comparison_and_revocation_are_isolated"
+            ),
+        ]
     )
     suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(test_domain))
     result = unittest.TextTestRunner(verbosity=2).run(suite)

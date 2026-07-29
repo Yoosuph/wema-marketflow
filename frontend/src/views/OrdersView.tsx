@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   Clock3,
   Copy,
+  Download,
   Eye,
   KeyRound,
   Landmark,
@@ -30,10 +31,11 @@ import {
   Spinner,
   formatDate,
   formatMoney,
-  formatRelative
+  formatRelative,
+  handleTabListKeyDown
 } from "../components/ui";
 import { useCopyToClipboard, useResource } from "../hooks";
-import type { Order, OrderStatus } from "../types";
+import type { ActorRole, Order, OrderStatus } from "../types";
 
 type OrderFilter = "active" | "completed" | "all";
 
@@ -46,6 +48,21 @@ const activeStatuses: OrderStatus[] = [
   "DISPUTED",
   "REFUND_PENDING"
 ];
+
+const actorLabels: Record<ActorRole, string> = {
+  merchant: "Amina, merchant",
+  agent: "Chinedu, Wema agent",
+  supplier: "Bisi, supplier",
+  wema_ops: "Kemi, Wema operations"
+};
+
+const nextActionActors: Partial<Record<OrderStatus, ActorRole>> = {
+  DRAFT: "merchant",
+  AWAITING_FUNDING: "merchant",
+  FUNDED: "supplier",
+  DISPATCHED: "merchant",
+  DELIVERED: "wema_ops"
+};
 
 function OrderListItem({
   order,
@@ -82,7 +99,7 @@ function OrderListItem({
 }
 
 export function OrdersView() {
-  const { navigate, notify } = useApp();
+  const { actorRole, navigate, notify, setActorRole } = useApp();
   const resource = useResource(api.getOrders, []);
   const [filter, setFilter] = useState<OrderFilter>("active");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -123,6 +140,9 @@ export function OrdersView() {
     orders.find((order) => order.id === selectedId) ??
     filteredOrders[0] ??
     null;
+  const requiredActor = selected
+    ? nextActionActors[selected.status] ?? null
+    : null;
 
   function replaceOrder(updated: Order) {
     resource.setData((current) =>
@@ -227,6 +247,41 @@ export function OrdersView() {
     }
   }
 
+  function downloadTradeRecord() {
+    if (!selected?.tradeRecord) return;
+    const document = {
+      documentType: "MARKETFLOW_SIMULATED_TRADE_RECORD",
+      generatedAt: new Date().toISOString(),
+      disclaimer:
+        "Hackathon demonstration only. This is not a live Wema statement, payment confirmation or credit record.",
+      order: {
+        id: selected.id,
+        reference: selected.reference,
+        supplier: {
+          id: selected.supplierId,
+          name: selected.supplierName
+        },
+        deliveryLocation: selected.deliveryLocation,
+        items: selected.items,
+        totals: selected.totals
+      },
+      verification: selected.tradeRecord
+    };
+    const blob = new Blob([JSON.stringify(document, null, 2)], {
+      type: "application/json"
+    });
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `${selected.reference}-trade-record.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    notify("Trade record downloaded", {
+      detail:
+        "The file contains the frozen order and three simulated evidence references."
+    });
+  }
+
   if (resource.loading) return <PageSkeleton rows={6} />;
   if (resource.error || !resource.data) {
     return (
@@ -269,13 +324,21 @@ export function OrdersView() {
 
       <div className="order-workspace">
         <aside className="order-index">
-          <div className="tabs tabs-contained" role="tablist">
+          <div
+            className="tabs tabs-contained"
+            role="tablist"
+            aria-label="Filter orders"
+            onKeyDown={handleTabListKeyDown}
+          >
             {(["active", "completed", "all"] as OrderFilter[]).map((item) => (
               <button
                 type="button"
                 key={item}
+                id={`orders-${item}-tab`}
                 role="tab"
                 aria-selected={filter === item}
+                aria-controls="orders-filter-panel"
+                tabIndex={filter === item ? 0 : -1}
                 className={filter === item ? "active" : ""}
                 onClick={() => setFilter(item)}
               >
@@ -288,30 +351,38 @@ export function OrdersView() {
             ))}
           </div>
 
-          {filteredOrders.length > 0 ? (
-            <div className="order-list">
-              {filteredOrders.map((order) => (
-                <OrderListItem
-                  key={order.id}
-                  order={order}
-                  selected={order.id === selected?.id}
-                  onSelect={() => {
-                    setSelectedId(order.id);
-                    setDeliveryOtp("");
-                    setConfirmError(null);
-                    setTransitionError(null);
-                    setOtpWarning(null);
-                  }}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="order-filter-empty">
-              <Clock3 aria-hidden="true" />
-              <strong>No orders in this view</strong>
-              <span>Choose a different status filter.</span>
-            </div>
-          )}
+          <div
+            id="orders-filter-panel"
+            role="tabpanel"
+            aria-labelledby={`orders-${filter}-tab`}
+            className="tab-panel"
+            key={filter}
+          >
+            {filteredOrders.length > 0 ? (
+              <div className="order-list">
+                {filteredOrders.map((order) => (
+                  <OrderListItem
+                    key={order.id}
+                    order={order}
+                    selected={order.id === selected?.id}
+                    onSelect={() => {
+                      setSelectedId(order.id);
+                      setDeliveryOtp("");
+                      setConfirmError(null);
+                      setTransitionError(null);
+                      setOtpWarning(null);
+                    }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="order-filter-empty">
+                <Clock3 aria-hidden="true" />
+                <strong>No orders in this view</strong>
+                <span>Choose a different status filter.</span>
+              </div>
+            )}
+          </div>
         </aside>
 
         {selected && (
@@ -378,10 +449,9 @@ export function OrdersView() {
                   <Landmark aria-hidden="true" />
                 </span>
                 <div>
-                  <strong>Demo order controls</strong>
+                  <strong>Order next step</strong>
                   <span>
-                    Each command calls the current simulated API state
-                    transition.
+                    Complete the next step in this simulated order journey.
                   </span>
                 </div>
                 <SimulationTag
@@ -391,6 +461,23 @@ export function OrdersView() {
               </div>
 
               <div className="demo-order-actions">
+                {requiredActor && actorRole !== requiredActor ? (
+                  <div className="actor-gate-inline" role="status">
+                    <ShieldAlert size={18} aria-hidden="true" />
+                    <span>
+                      <strong>{actorLabels[requiredActor]} acts next</strong>
+                      This control is hidden from {actorLabels[actorRole]}.
+                    </span>
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() => setActorRole(requiredActor)}
+                    >
+                      Switch actor
+                    </button>
+                  </div>
+                ) : (
+                  <>
                 {selected.status === "DRAFT" && (
                   <button
                     type="button"
@@ -432,7 +519,7 @@ export function OrdersView() {
                         disabled={transitioning !== null}
                       >
                         <option value="settlement_balance">
-                          Settlement balance
+                          Wema business balance
                         </option>
                         <option value="pocket">Restock pocket</option>
                       </select>
@@ -447,7 +534,7 @@ export function OrdersView() {
                           "Exact funds held",
                           `${formatMoney(
                             selected.totals.total
-                          )} is recorded in the simulated internal hold.`,
+                          )} is set aside for this order. It is not yet paid to the supplier.`,
                           () =>
                             api.fundOrder(selected.id, {
                               fundingSource,
@@ -468,7 +555,7 @@ export function OrdersView() {
                       ) : (
                         <>
                           <Landmark size={18} aria-hidden="true" />
-                          Hold exact demo funds
+                          Set aside order funds
                         </>
                       )}
                     </button>
@@ -509,11 +596,11 @@ export function OrdersView() {
                     }
                   >
                     {transitioning === "dispatch" ? (
-                      <Spinner label="Dispatching stock" />
+                        <Spinner label="Dispatching stock" />
                     ) : (
                       <>
                         <Truck size={18} aria-hidden="true" />
-                        Dispatch demo stock
+                        Dispatch stock
                       </>
                     )}
                   </button>
@@ -531,7 +618,7 @@ export function OrdersView() {
                     ) : (
                       <>
                         <Eye size={18} aria-hidden="true" />
-                        Get demo delivery OTP
+                        Get delivery code
                       </>
                     )}
                   </button>
@@ -556,19 +643,51 @@ export function OrdersView() {
                     ) : (
                       <>
                         <PackageCheck size={18} aria-hidden="true" />
-                        Verify demo trade record
+                        Verify trade record
                       </>
                     )}
-                  </button>
+                    </button>
+                )}
+
+                  </>
                 )}
 
                 {selected.status === "VERIFIED" && (
-                  <span className="demo-workflow-complete">
-                    <CheckCircle2 size={18} aria-hidden="true" />
-                    Demo trade record complete
-                  </span>
+                  <>
+                    <span className="demo-workflow-complete">
+                      <CheckCircle2 size={18} aria-hidden="true" />
+                      Demo trade record complete
+                    </span>
+                    {selected.tradeRecord && (
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        onClick={downloadTradeRecord}
+                      >
+                        <Download size={17} aria-hidden="true" />
+                        Download proof
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
+
+              {selected.tradeRecord && (
+                <dl className="trade-proof-strip">
+                  <div>
+                    <dt>Invoice</dt>
+                    <dd>{selected.tradeRecord.invoiceReference}</dd>
+                  </div>
+                  <div>
+                    <dt>Settlement</dt>
+                    <dd>{selected.tradeRecord.settlementReference}</dd>
+                  </div>
+                  <div>
+                    <dt>Delivery</dt>
+                    <dd>{selected.tradeRecord.deliveryReference}</dd>
+                  </div>
+                </dl>
+              )}
 
               {transitionError && (
                 <div className="form-error" role="alert">
@@ -608,7 +727,7 @@ export function OrdersView() {
               </ol>
             </section>
 
-            {selected.deliveryOtpAvailable && (
+            {selected.deliveryOtpAvailable && actorRole === "merchant" && (
               <section className="delivery-confirmation">
                 <div className="delivery-confirmation-heading">
                   <span className="delivery-icon">

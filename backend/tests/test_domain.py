@@ -43,6 +43,22 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(result.reserve_kobo, 0)
         self.assertEqual(result.settlement_after_kobo, 60_000_00)
 
+    def test_reserve_uses_gross_receipt_after_separate_repayment(self) -> None:
+        result = allocate_qualifying_receipt(
+            receipt_kobo=50_000_00,
+            settlement_before_kobo=100_000_00,
+            protected_floor_kobo=25_000_00,
+            repayment_percentage=8,
+            facility_outstanding_kobo=30_000_00,
+            reserve_enabled=True,
+            reserve_percentage=5,
+            reserve_daily_remaining_kobo=20_000_00,
+            reserve_goal_remaining_kobo=50_000_00,
+        )
+        self.assertEqual(result.repayment_kobo, 4_000_00)
+        self.assertEqual(result.reserve_kobo, 2_500_00)
+        self.assertEqual(result.settlement_after_kobo, 143_500_00)
+
     def test_four_cap_limit_exposes_binding_invoice_cap(self) -> None:
         caps = eligibility_caps(
             verified_trailing_inflow_kobo=400_000_00,

@@ -149,6 +149,11 @@ async def evaluate_eligibility(
         )
     ).scalar_one_or_none()
     latest_offer = await _latest_offer(session, merchant_id)
+    latest_offer_order = (
+        await session.get(Order, latest_offer.order_id)
+        if latest_offer is not None
+        else None
+    )
 
     kyc_ok = merchant.kyc_tier >= 2 and merchant.kyc_status == "verified"
     cycles_ok = completed_cycles >= REQUIRED_VERIFIED_CYCLES
@@ -216,6 +221,22 @@ async def evaluate_eligibility(
         offer_id=latest_offer.id if latest_offer is not None else None,
         facility_reference=(
             latest_offer.facility_reference if latest_offer is not None else None
+        ),
+        offer_order_id=latest_offer.order_id if latest_offer is not None else None,
+        order_total=naira(
+            latest_offer_order.total_kobo
+            if latest_offer_order is not None
+            else invoice_kobo
+        ),
+        pocket_contribution=(
+            naira(
+                max(
+                    0,
+                    latest_offer_order.total_kobo - latest_offer.principal_kobo,
+                )
+            )
+            if latest_offer is not None and latest_offer_order is not None
+            else 0
         ),
         limit_amount=naira(caps.resulting_limit_kobo),
         proposed_principal=(
@@ -322,6 +343,17 @@ async def evaluate_eligibility(
             consent_status="not_requested",
             last_refreshed_at=None,
         ),
+        repayment_mandate_status=(
+            "active"
+            if latest_offer is not None
+            and latest_offer.repayment_mandate_reference is not None
+            else "not_granted"
+        ),
+        repayment_mandate_reference=(
+            latest_offer.repayment_mandate_reference
+            if latest_offer is not None
+            else None
+        ),
     )
 
 
@@ -398,6 +430,7 @@ async def create_credit_offer(
 async def accept_credit_offer(
     session: AsyncSession,
     offer_id: str,
+    authorization_reference: str,
 ) -> CreditOffer:
     offer = await require_offer(session, offer_id)
     if now_utc() > _as_utc(offer.valid_until):
@@ -424,6 +457,9 @@ async def accept_credit_offer(
         CreditStatus(offer.status), CreditStatus.ACCEPTED
     ).value
     offer.accepted_at = accepted_at
+    offer.terms_accepted_at = accepted_at
+    offer.repayment_mandate_reference = authorization_reference
+    offer.repayment_mandate_accepted_at = accepted_at
     offer.facility_reference = f"FAC-{uuid.uuid4().hex[:8].upper()}"
 
     order.status = transition_order(
@@ -527,6 +563,8 @@ async def _active_facility(
                 CreditOffer.status.in_(
                     (CreditStatus.ACTIVE.value, CreditStatus.PAST_DUE.value)
                 ),
+                CreditOffer.repayment_mandate_reference.is_not(None),
+                CreditOffer.repayment_mandate_accepted_at.is_not(None),
             )
             .order_by(CreditOffer.accepted_at.asc())
             .limit(1)
@@ -601,8 +639,8 @@ async def simulate_receipt_allocation(
         ),
         explanation=[
             "The protected settlement-balance floor is applied first.",
-            "An authorized facility percentage is applied before the pocket rate.",
-            "The pocket amount is capped by its daily cap and remaining goal.",
+            "Repayment and reserve use separate mandates and gross-receipt rates.",
+            "The reserve is capped by the remaining floor, daily cap and goal.",
         ],
         meta=demo_meta("deterministic_allocation_preview"),
     )

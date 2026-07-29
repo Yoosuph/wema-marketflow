@@ -110,6 +110,17 @@ class OrderFunding(ApiModel):
     shortfall: Money
 
 
+class TradeRecordRead(ApiModel):
+    id: str
+    order_id: str
+    invoice_reference: str
+    settlement_reference: str
+    delivery_reference: str
+    verified_at: datetime
+    evidence: list[Literal["invoice", "settlement", "delivery"]]
+    meta: DemoMetadata
+
+
 class OrderRead(ApiModel):
     id: str
     reference: str
@@ -124,6 +135,7 @@ class OrderRead(ApiModel):
     funding: OrderFunding
     timeline: list[TimelineEvent]
     delivery_otp_available: bool
+    trade_record: TradeRecordRead | None
     meta: DemoMetadata
 
 
@@ -164,6 +176,27 @@ class FundOrderRequest(ApiModel):
         return self
 
 
+class CreateFundingIntentRequest(ApiModel):
+    agent_id: NonBlank
+    amount: int = Field(gt=0, le=5_000_000)
+
+
+class FundingIntentRead(ApiModel):
+    id: str
+    reference: str
+    order_id: str
+    order_reference: str
+    agent_id: str
+    agent_name: str
+    amount: Money
+    status: Literal["POSTING_PENDING", "POSTED", "FAILED"]
+    posting_reference: str | None
+    created_at: datetime
+    posted_at: datetime | None
+    customer_message: str
+    meta: DemoMetadata
+
+
 class DispatchOrderRequest(ApiModel):
     expected_at: datetime | None = None
 
@@ -192,17 +225,6 @@ class DemoResetResponse(ApiModel):
     status: Literal["reset"]
     merchant_id: str
     message: str
-    meta: DemoMetadata
-
-
-class TradeRecordRead(ApiModel):
-    id: str
-    order_id: str
-    invoice_reference: str
-    settlement_reference: str
-    delivery_reference: str
-    verified_at: datetime
-    evidence: list[Literal["invoice", "settlement", "delivery"]]
     meta: DemoMetadata
 
 
@@ -353,10 +375,71 @@ class OpenBankingState(ApiModel):
     last_refreshed_at: datetime | None
 
 
+class GrantOpenBankingConsentRequest(ApiModel):
+    purpose: Literal["affordability_read_only"] = "affordability_read_only"
+    accept_consent: Literal[True]
+    authorization_reference: NonBlank
+
+
+class RevokeOpenBankingConsentRequest(ApiModel):
+    reason: NonBlank
+
+
+class OpenBankingConsentEventRead(ApiModel):
+    id: str
+    event_type: Literal[
+        "EXTERNAL_DATA_READ_GRANTED",
+        "EXTERNAL_DATA_READ_REVOKED",
+    ]
+    previous_status: Literal["not_requested", "active", "revoked"]
+    new_status: Literal["not_requested", "active", "revoked"]
+    purpose: Literal["affordability_read_only"]
+    idempotency_key: str
+    evidence_reference: str | None
+    reason: str | None
+    occurred_at: datetime
+
+
+class OpenBankingConsentRead(ApiModel):
+    id: str
+    merchant_id: str
+    consent_type: Literal["EXTERNAL_DATA_READ"]
+    purpose: Literal["affordability_read_only"]
+    status: Literal["not_requested", "active", "revoked"]
+    version: int
+    debit_authority: Literal[False] = False
+    granted_at: datetime | None
+    revoked_at: datetime | None
+    events: list[OpenBankingConsentEventRead]
+    meta: DemoMetadata
+
+
+class OpenBankingComparisonResponse(ApiModel):
+    consent: OpenBankingConsentRead
+    comparison_available: bool
+    external_data_status: Literal["unavailable", "synthetic_available"]
+    wema_only_limit: Money
+    synthetic_monthly_external_debt_obligation: Money | None
+    before_limit: Money | None
+    after_limit: Money | None
+    reduction: Money | None
+    reason: Literal[
+        "LIMITED_BY_EXTERNAL_OBLIGATIONS",
+        "EXTERNAL_OBLIGATION_NO_LIMIT_CHANGE",
+    ] | None
+    debit_authority: Literal[False] = False
+    primary_eligibility_unchanged: Literal[True] = True
+    notice: str
+    meta: DemoMetadata
+
+
 class EligibilityDecision(ApiModel):
     status: CreditStatus
     offer_id: str | None
     facility_reference: str | None
+    offer_order_id: str | None
+    order_total: Money
+    pocket_contribution: Money
     limit_amount: Money
     proposed_principal: Money
     fee_amount: Money
@@ -377,6 +460,8 @@ class EligibilityDecision(ApiModel):
     inputs: list[DecisionInput]
     safeguards: list[str]
     open_banking: OpenBankingState
+    repayment_mandate_status: Literal["not_granted", "active"] = "not_granted"
+    repayment_mandate_reference: str | None = None
 
 
 class FinanceResponse(ApiModel):
@@ -400,6 +485,8 @@ class CreditOfferRead(ApiModel):
     order_id: str
     supplier_id: str
     supplier_name: str
+    order_total: Money
+    pocket_contribution: Money
     status: CreditStatus
     principal: Money
     fee: Money
@@ -409,6 +496,9 @@ class CreditOfferRead(ApiModel):
     maximum_term_days: int
     valid_until: datetime
     accepted_at: datetime | None
+    terms_accepted_at: datetime | None
+    repayment_mandate_reference: str | None
+    repayment_mandate_accepted_at: datetime | None
     supplier_paid_at: datetime | None
     fee_rate_percent: float
     effective_annual_rate_percent: float
@@ -428,6 +518,7 @@ class AcceptCreditOfferRequest(ApiModel):
 
 class FrontendOfferActionRequest(ApiModel):
     merchant_id: str = "merchant_demo_001"
+    authorization_reference: NonBlank | None = None
 
 
 class CreateReceiptRequest(ApiModel):
