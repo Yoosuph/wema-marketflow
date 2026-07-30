@@ -27,7 +27,10 @@ def get_settings() -> Settings:
             "sqlite+aiosqlite:///./marketflow.db",
         ),
         cors_origins=_split_csv(
-            os.getenv("MARKETFLOW_CORS_ORIGINS", "http://localhost:5173")
+            os.getenv(
+                "MARKETFLOW_CORS_ORIGINS",
+                "http://localhost:5173,https://wema-marketflow-yoosuph.netlify.app",
+            )
         ),
     )
 

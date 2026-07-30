@@ -1,0 +1,21 @@
+# Render Blueprint — Wema MarketFlow FastAPI backend
+# https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: wema-marketflow-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: MARKETFLOW_ENV
+        value: development
+      - key: MARKETFLOW_DATABASE_URL
+        value: sqlite+aiosqlite:///./marketflow.db
+      - key: MARKETFLOW_CORS_ORIGINS
+        value: https://wema-marketflow-yoosuph.netlify.app,http://localhost:5173
+      - key: PYTHON_VERSION
+        value: "3.12.8"
