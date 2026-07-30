@@ -2906,31 +2906,6 @@ table {
   margin: 0 23px 16px;
 }
 
-.eligibility-cta {
-  margin-top: 0.85rem;
-  display: inline-flex;
-  width: auto;
-}
-
-.eligibility-progress-note {
-  margin: 0.35rem 0 0;
-  font-size: 0.86rem;
-  color: var(--text-muted, #5b6b63);
-  line-height: 1.45;
-}
-
-.decision-reasons li.reason-attention {
-  color: var(--warning-ink, #8a5a00);
-}
-
-.decision-reasons .reason-code {
-  display: block;
-  margin-top: 0.15rem;
-  font-size: 0.75rem;
-  opacity: 0.65;
-  letter-spacing: 0.02em;
-}
-
 .eligibility-progress {
   padding: 14px 23px;
   border-bottom: 1px solid var(--border);
@@ -4980,27 +4955,4 @@ table {
     opacity: 0;
     cursor: pointer;
   }
-}
-
-.demo-funding-help {
-  margin: 0 0 0.75rem;
-  font-size: 0.9rem;
-  line-height: 1.45;
-  color: var(--text-muted, #5b6b63);
-}
-
-.demo-funding-path {
-  display: grid;
-  gap: 0.2rem;
-  margin: 0.35rem 0 0.5rem;
-}
-
-.demo-funding-path strong {
-  font-size: 0.92rem;
-}
-
-.demo-funding-path span {
-  font-size: 0.84rem;
-  color: var(--text-muted, #5b6b63);
-  line-height: 1.4;
 }

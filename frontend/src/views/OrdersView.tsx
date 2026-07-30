@@ -505,19 +505,8 @@ export function OrdersView() {
 
                 {selected.status === "AWAITING_FUNDING" && (
                   <>
-                    <p className="demo-funding-help">
-                      Choose <strong>one</strong> path. Supplier is paid only
-                      after delivery is verified — not when you fund.
-                    </p>
-                    <div className="demo-funding-path">
-                      <strong>Path A — Pay with your own Wema money</strong>
-                      <span>
-                        Hold the full order amount now from business balance or
-                        restock pocket.
-                      </span>
-                    </div>
                     <label className="demo-funding-source">
-                      <span>Hold funds from</span>
+                      <span>Simulated funding source</span>
                       <select
                         value={fundingSource}
                         onChange={(event) =>
@@ -566,18 +555,11 @@ export function OrdersView() {
                       ) : (
                         <>
                           <Landmark size={18} aria-hidden="true" />
-                          Path A: Hold my full order funds
+                          Set aside order funds
                         </>
                       )}
                     </button>
                     <span className="demo-action-divider">or</span>
-                    <div className="demo-funding-path">
-                      <strong>Path B — Supplier-paid top-up (credit)</strong>
-                      <span>
-                        Only if Finance shows you are ready. Creates a disclosed
-                        offer; Wema pays the supplier later, not cash to you.
-                      </span>
-                    </div>
                     <button
                       type="button"
                       className="button button-secondary"
@@ -592,7 +574,7 @@ export function OrdersView() {
                             size={18}
                             aria-hidden="true"
                           />
-                          Path B: Prepare supplier-paid top-up
+                          Prepare supplier-paid top-up
                         </>
                       )}
                     </button>
