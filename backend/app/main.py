@@ -80,9 +80,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved_settings.cors_origins),
-        allow_credentials=True,
+        # Frontend uses header-based demo roles, not cookies.
+        allow_credentials=False,
         allow_methods=["*"],
-        allow_headers=["*"],
+        allow_headers=[
+            "Accept",
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+            "X-Actor-Role",
+            "X-Merchant-ID",
+        ],
+        expose_headers=["*"],
     )
 
     @app.exception_handler(DomainNotFound)

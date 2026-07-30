@@ -39,6 +39,8 @@ const MERCHANT_ID =
 const API_TOKEN = import.meta.env.VITE_API_TOKEN?.trim();
 const PREVIEW_STORAGE_KEY = "marketflow:preview-enabled";
 const ACTOR_ROLE_STORAGE_KEY = "marketflow:actor-role";
+// Render free tier cold-starts often exceed 15s; keep request alive longer.
+const REQUEST_TIMEOUT_MS = 90_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -71,6 +73,15 @@ interface RequestOptions extends Omit<RequestInit, "body"> {
 
 const hasWindow = typeof window !== "undefined";
 const envPreview = import.meta.env.VITE_ENABLE_PREVIEW === "true";
+const usesRemoteApi =
+  /^https?:\/\//i.test(API_BASE_URL) &&
+  !/localhost|127\.0\.0\.1/i.test(API_BASE_URL);
+
+// When built against a remote API, clear a sticky offline preview flag so the
+// browser does not keep serving seeded demo data after a prior network failure.
+if (hasWindow && usesRemoteApi && !envPreview) {
+  window.localStorage.removeItem(PREVIEW_STORAGE_KEY);
+}
 
 export const apiRuntime = {
   baseUrl: API_BASE_URL,
@@ -83,6 +94,9 @@ export const apiRuntime = {
       : "merchant";
   },
   get previewEnabled() {
+    // Remote production builds always prefer the live API unless the build
+    // explicitly enables preview mode via VITE_ENABLE_PREVIEW=true.
+    if (usesRemoteApi && !envPreview) return false;
     return (
       envPreview ||
       (hasWindow &&
@@ -93,6 +107,12 @@ export const apiRuntime = {
 
 export function enablePreviewData() {
   if (!hasWindow) return;
+  // Do not trap remote-API deployments in offline preview.
+  if (usesRemoteApi && !envPreview) {
+    window.localStorage.removeItem(PREVIEW_STORAGE_KEY);
+    window.location.reload();
+    return;
+  }
   window.localStorage.setItem(PREVIEW_STORAGE_KEY, "true");
   window.location.reload();
 }
@@ -121,7 +141,10 @@ function unwrap<T>(value: unknown): T {
 
 async function request<T>(path: string, options: RequestOptions = {}) {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 15_000);
+  const timeout = window.setTimeout(
+    () => controller.abort(),
+    REQUEST_TIMEOUT_MS
+  );
   const method = options.method?.toUpperCase() ?? "GET";
   const headers = new Headers(options.headers);
 
@@ -138,7 +161,8 @@ async function request<T>(path: string, options: RequestOptions = {}) {
     const response = await fetch(endpoint(path), {
       ...options,
       headers,
-      credentials: "include",
+      // No cookies are used; omit credentials to avoid brittle CORS edge cases.
+      credentials: "omit",
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal
