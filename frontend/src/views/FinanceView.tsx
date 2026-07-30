@@ -74,23 +74,154 @@ function InputStatus({ input }: { input: DecisionInput }) {
   );
 }
 
+const eligibilityStatusCopy: Record<
+  EligibilityDecision["status"],
+  { label: string; tone: "brand" | "success" | "danger" | "neutral" | "info" | "warning" }
+> = {
+  NOT_ELIGIBLE: { label: "Not ready for top-up", tone: "neutral" },
+  ELIGIBLE: { label: "Ready for top-up", tone: "success" },
+  OFFERED: { label: "Offer ready to review", tone: "brand" },
+  ACCEPTED: { label: "Top-up accepted", tone: "success" },
+  ACTIVE: { label: "Top-up active", tone: "success" },
+  REPAID: { label: "Top-up repaid", tone: "success" },
+  EXPIRED: { label: "Offer expired", tone: "warning" },
+  PAST_DUE: { label: "Past due", tone: "danger" }
+};
+
+const reasonLabels: Record<string, string> = {
+  KYC_TIER_CONFIRMED: "KYC tier is high enough for this demo facility",
+  KYC_TIER_UPGRADE_REQUIRED: "KYC tier still needs an upgrade",
+  VERIFIED_CYCLES_CONFIRMED: "Enough verified restock cycles completed",
+  INSUFFICIENT_VERIFIED_CYCLES:
+    "Need more fully verified restock cycles (not just funded or delivered)",
+  TRAILING_INFLOW_MINIMUM_MET:
+    "Enough qualifying Wema business receipts in the last 90 days",
+  INSUFFICIENT_VERIFIED_TRAILING_INFLOW:
+    "Need more qualifying business receipts (household transfers do not count)",
+  APPROVED_INVOICE_CONFIRMED:
+    "A restock invoice is waiting for funding and can receive a top-up",
+  APPROVED_INVOICE_REQUIRED:
+    "Create and submit a new restock order, then leave it in Awaiting funding",
+  NO_ACTIVE_FACILITY: "No open top-up facility is blocking a new offer",
+  ACTIVE_FACILITY_EXISTS: "An accepted or active top-up is already open",
+  CAP_TRAILING_INFLOW_25_PERCENT: "Limit cap: 25% of recent verified inflows",
+  CAP_EXPECTED_RECEIPTS_15_PERCENT: "Limit cap: 15% of expected receipts",
+  CAP_APPROVED_INVOICE_70_PERCENT: "Limit cap: 70% of the open invoice",
+  CAP_HARD_LIMIT_NGN_150000: "Hard demo limit: ₦150,000",
+  SIMULATED_TWO_BUREAU_CHECKS_CLEAR: "Simulated bureau checks are clear"
+};
+
+function humanReason(reason: string): string {
+  if (reasonLabels[reason]) return reasonLabels[reason];
+  if (reason.startsWith("BINDING_CAP_")) {
+    return `Binding affordability cap: ${reason
+      .replace("BINDING_CAP_", "")
+      .replaceAll("_", " ")
+      .toLowerCase()}`;
+  }
+  return reason.replaceAll("_", " ").toLowerCase();
+}
+
 function OfferStatus({ decision }: { decision: EligibilityDecision }) {
-  const tone =
-    decision.status === "OFFERED"
-      ? "brand"
-      : decision.status === "ACTIVE" || decision.status === "REPAID"
-        ? "success"
-        : decision.status === "PAST_DUE"
-          ? "danger"
-          : decision.status === "NOT_ELIGIBLE"
-            ? "neutral"
-            : "info";
-  return (
-    <StatusBadge
-      label={decision.status.replaceAll("_", " ").toLowerCase()}
-      tone={tone}
-    />
+  const copy =
+    eligibilityStatusCopy[decision.status] ?? {
+      label: decision.status.replaceAll("_", " "),
+      tone: "info" as const
+    };
+  return <StatusBadge label={copy.label} tone={copy.tone} />;
+}
+
+function EligibilityGuidance({
+  decision,
+  onGoOrders
+}: {
+  decision: EligibilityDecision;
+  onGoOrders: () => void;
+}) {
+  const cyclesMet = decision.completedCycles >= decision.requiredCycles;
+  const needsInvoice = decision.reasons.includes("APPROVED_INVOICE_REQUIRED");
+  const needsCycles = decision.reasons.includes("INSUFFICIENT_VERIFIED_CYCLES");
+  const needsInflow = decision.reasons.includes(
+    "INSUFFICIENT_VERIFIED_TRAILING_INFLOW"
   );
+  const hasActiveFacility = decision.reasons.includes("ACTIVE_FACILITY_EXISTS");
+
+  if (decision.status === "ELIGIBLE") {
+    return (
+      <InlineNotice title="You are ready — one more step" tone="success">
+        History checks passed ({decision.completedCycles} verified cycles). An
+        approved restock invoice is waiting. Go to <strong>Orders</strong> and
+        choose <strong>Prepare supplier-paid top-up</strong> (not “Set aside
+        order funds”) to create a disclosed offer for that invoice.
+        <button
+          type="button"
+          className="button button-primary eligibility-cta"
+          onClick={onGoOrders}
+        >
+          Open Orders to prepare top-up
+          <ArrowRight size={17} aria-hidden="true" />
+        </button>
+      </InlineNotice>
+    );
+  }
+
+  if (decision.status === "OFFERED") {
+    return (
+      <InlineNotice title="Offer created — review before accepting" tone="info">
+        A disclosed top-up is ready. Accepting it does not pay cash to the
+        merchant; Wema pays the supplier after delivery is verified. Review the
+        amounts, fee, and repayment mandate below.
+      </InlineNotice>
+    );
+  }
+
+  if (decision.status === "NOT_ELIGIBLE") {
+    let title = "Not ready for a supplier-paid top-up yet";
+    let body =
+      "Top-up eligibility needs verified restock history, qualifying business receipts, and a new invoice waiting for funding.";
+    if (needsInvoice && cyclesMet) {
+      title = "History is strong — open a new invoice";
+      body =
+        "You already have enough verified restock cycles. Create a new catalogue order, submit it, and leave it in Awaiting funding. Then return here or use Prepare supplier-paid top-up on Orders.";
+    } else if (needsCycles) {
+      title = "Need more verified restock cycles";
+      body = `Complete full cycles through Verify trade (not only fund or deliver). Progress: ${decision.completedCycles} of ${decision.requiredCycles}.`;
+    } else if (needsInflow) {
+      title = "Need more qualifying business receipts";
+      body =
+        "Only Wema business receipts count. Household or external transfers do not build this score.";
+    } else if (hasActiveFacility) {
+      title = "A top-up facility is already open";
+      body =
+        "Finish or repay the current facility before a new eligibility window opens.";
+    }
+    return (
+      <InlineNotice title={title} tone="warning">
+        {body}
+        {(needsInvoice || needsCycles) && (
+          <button
+            type="button"
+            className="button button-secondary eligibility-cta"
+            onClick={onGoOrders}
+          >
+            Go to Orders
+            <ArrowRight size={17} aria-hidden="true" />
+          </button>
+        )}
+      </InlineNotice>
+    );
+  }
+
+  if (decision.status === "ACCEPTED" || decision.status === "ACTIVE") {
+    return (
+      <InlineNotice title="Top-up linked to an approved order" tone="success">
+        Continue fulfilment in Orders. The supplier is paid only after delivery
+        confirmation and Wema verification.
+      </InlineNotice>
+    );
+  }
+
+  return null;
 }
 
 export function FinanceView() {
@@ -284,11 +415,14 @@ export function FinanceView() {
                   )} available for approved stock`
                 : isAccepted
                   ? "Top-up accepted"
-                  : "Eligibility record"}
+                  : eligibility.status === "ELIGIBLE"
+                    ? "Ready for a supplier-paid top-up"
+                    : "Top-up eligibility"}
             </h2>
             <p>
-              The decision uses verified restock behaviour and declared
-              obligations, never patient, prescription, contact or social data.
+              Eligible means history checks passed for a top-up on an open
+              restock invoice. It is not automatic credit and does not pay cash
+              to the merchant — only the supplier after verification.
             </p>
           </div>
           <div className="offer-heading-status">
@@ -297,74 +431,98 @@ export function FinanceView() {
           </div>
         </header>
 
-        <div className="offer-terms">
+        <EligibilityGuidance
+          decision={eligibility}
+          onGoOrders={() => navigate("orders")}
+        />
+
+        <div className="eligibility-progress">
           <div>
-            <span>Approved order total</span>
-            <strong>{formatMoney(eligibility.orderTotal)}</strong>
-          </div>
-          <div>
-            <span>Your pocket contribution</span>
-            <strong>{formatMoney(eligibility.pocketContribution)}</strong>
-          </div>
-          <div>
-            <span>Supplier-paid top-up</span>
-            <strong>{formatMoney(eligibility.proposedPrincipal)}</strong>
-          </div>
-          <div>
-            <span>Fixed fee</span>
-            <strong>{formatMoney(eligibility.feeAmount)}</strong>
-          </div>
-          <div className="offer-total">
-            <span>Total repayment</span>
-            <strong>{formatMoney(eligibility.totalRepayment)}</strong>
-          </div>
-          <div>
-            <span>Receipt allocation</span>
-            <strong>{eligibility.receiptRepaymentPercentage}%</strong>
-          </div>
-          <div>
-            <span>Maximum term</span>
-            <strong>{eligibility.maximumTermDays} days</strong>
-          </div>
-          <div>
-            <span>Fee rate</span>
+            <span>Verified restock cycles</span>
             <strong>
-              {eligibility.feeRatePercent !== undefined
-                ? `${eligibility.feeRatePercent}%`
-                : "See fixed fee"}
+              {eligibility.completedCycles} of {eligibility.requiredCycles}{" "}
+              required
             </strong>
           </div>
-          <div>
-            <span>Effective annual rate</span>
-            <strong>
-              {eligibility.effectiveAnnualRatePercent !== undefined
-                ? `${eligibility.effectiveAnnualRatePercent}%`
-                : "Not supplied"}
-            </strong>
-          </div>
-          <div>
-            <span>Offer valid until</span>
-            <strong>{formatDate(eligibility.validUntil)}</strong>
-          </div>
+          <ProgressBar
+            value={eligibility.completedCycles}
+            max={Math.max(eligibility.requiredCycles, 1)}
+            label="Verified restock cycles toward top-up"
+          />
+          <p className="eligibility-progress-note">
+            Only orders that reach <strong>Verified</strong> count. Funded,
+            dispatched, or delivered alone is not enough.
+          </p>
         </div>
 
-        {eligibility.status === "NOT_ELIGIBLE" && (
-          <div className="eligibility-progress">
+        {(isOffered ||
+          isAccepted ||
+          (eligibility.orderTotal > 0 &&
+            eligibility.status !== "NOT_ELIGIBLE")) && (
+          <div className="offer-terms">
             <div>
-              <span>Verified restock cycles</span>
+              <span>Linked restock invoice</span>
+              <strong>{formatMoney(eligibility.orderTotal)}</strong>
+            </div>
+            <div>
+              <span>Your expected contribution</span>
+              <strong>{formatMoney(eligibility.pocketContribution)}</strong>
+            </div>
+            <div>
+              <span>Supplier-paid top-up</span>
+              <strong>{formatMoney(eligibility.proposedPrincipal)}</strong>
+            </div>
+            <div>
+              <span>Fixed fee</span>
+              <strong>{formatMoney(eligibility.feeAmount)}</strong>
+            </div>
+            <div className="offer-total">
+              <span>Total repayment</span>
+              <strong>{formatMoney(eligibility.totalRepayment)}</strong>
+            </div>
+            <div>
+              <span>Business-receipt repayment share</span>
+              <strong>{eligibility.receiptRepaymentPercentage}%</strong>
+            </div>
+            <div>
+              <span>Maximum term</span>
+              <strong>{eligibility.maximumTermDays} days</strong>
+            </div>
+            <div>
+              <span>Fee rate</span>
               <strong>
-                {eligibility.completedCycles} of {eligibility.requiredCycles}
+                {eligibility.feeRatePercent !== undefined
+                  ? `${eligibility.feeRatePercent}%`
+                  : "See fixed fee"}
               </strong>
             </div>
-            <ProgressBar
-              value={eligibility.completedCycles}
-              max={eligibility.requiredCycles}
-              label="Top-up eligibility progress"
-            />
+            <div>
+              <span>Effective annual rate</span>
+              <strong>
+                {eligibility.effectiveAnnualRatePercent !== undefined
+                  ? `${eligibility.effectiveAnnualRatePercent}%`
+                  : "Not supplied"}
+              </strong>
+            </div>
+            <div>
+              <span>Offer valid until</span>
+              <strong>{formatDate(eligibility.validUntil)}</strong>
+            </div>
           </div>
         )}
 
         <div className="offer-actions">
+          {eligibility.status === "ELIGIBLE" && actorRole === "merchant" && (
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => navigate("orders")}
+            >
+              <Banknote size={18} aria-hidden="true" />
+              Prepare top-up on Orders
+              <ArrowRight size={17} aria-hidden="true" />
+            </button>
+          )}
           {isOffered && (
             actorRole === "merchant" ? (
               <>
@@ -377,7 +535,7 @@ export function FinanceView() {
                 }}
               >
                 <Check size={18} aria-hidden="true" />
-                Review and accept
+                Review and accept offer
               </button>
               <button
                 type="button"
@@ -420,7 +578,7 @@ export function FinanceView() {
                 className="button button-primary"
                 onClick={() => navigate("orders")}
               >
-                Continue in Orders
+                Continue fulfilment in Orders
                 <ArrowRight size={17} aria-hidden="true" />
               </button>
             </div>
@@ -437,7 +595,7 @@ export function FinanceView() {
         <section className="flat-section">
           <SectionHeading
             title="Why this result"
-            description="Every input used by the demonstration rule is visible."
+            description="Plain-language checks from the deterministic demo rule. Codes are translated for clarity."
           />
           <div className="decision-inputs">
             {eligibility.inputs.map((input) => (
@@ -445,14 +603,23 @@ export function FinanceView() {
             ))}
           </div>
           <div className="decision-reasons">
-            <h3>Decision reasons</h3>
+            <h3>What the rule checked</h3>
             <ul>
-              {eligibility.reasons.map((reason) => (
-                <li key={reason}>
-                  <Check size={16} aria-hidden="true" />
-                  {reason}
-                </li>
-              ))}
+              {eligibility.reasons.map((reason) => {
+                const failed =
+                  reason.includes("REQUIRED") ||
+                  reason.includes("INSUFFICIENT") ||
+                  reason.includes("EXISTS");
+                return (
+                  <li key={reason} className={failed ? "reason-attention" : undefined}>
+                    <Check size={16} aria-hidden="true" />
+                    <span>
+                      {humanReason(reason)}
+                      <small className="reason-code">{reason}</small>
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </section>
